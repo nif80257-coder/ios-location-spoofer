@@ -164,3 +164,31 @@ func TestFieldPresence(t *testing.T) {
 	t.Logf("Without setting fields: %d bytes", len(protoBytes3))
 	t.Logf("Hex: %x", protoBytes3)
 }
+
+
+func TestRewriteLocationInjectsMetadata(t *testing.T) {
+	out, modified := rewriteLocation(nil, 123456, -789012)
+
+	loc := &pb.Location{}
+	if err := proto.Unmarshal(out, loc); err != nil {
+		t.Fatalf("Failed to unmarshal rewritten location: %v", err)
+	}
+	if loc.Latitude == nil || *loc.Latitude != 123456 {
+		t.Fatalf("latitude not rewritten: %v", loc.Latitude)
+	}
+	if loc.Longitude == nil || *loc.Longitude != -789012 {
+		t.Fatalf("longitude not rewritten: %v", loc.Longitude)
+	}
+	if loc.HorizontalAccuracy == nil || *loc.HorizontalAccuracy != 39 {
+		t.Fatalf("horizontal accuracy not injected: %v", loc.HorizontalAccuracy)
+	}
+	if loc.VerticalAccuracy == nil || *loc.VerticalAccuracy != 1000 {
+		t.Fatalf("vertical accuracy not injected: %v", loc.VerticalAccuracy)
+	}
+	if loc.Altitude == nil || *loc.Altitude != 530 {
+		t.Fatalf("altitude not injected: %v", loc.Altitude)
+	}
+	if modified != 8 {
+		t.Fatalf("expected 8 modified/injected fields, got %d", modified)
+	}
+}
