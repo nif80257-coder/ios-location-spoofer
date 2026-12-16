@@ -1,24 +1,44 @@
 import Foundation
 import CFNetwork
 import Darwin
+import UIKit
 
-/// 反检测自检:在设置页点一下,把"别的 App(比如 آمـر)能读到的、会暴露定位伪装的信号"写进诊断日志。
-/// 纯读取,不改任何网络配置;只是把当前 VPN 必然带出来的暴露面列给你看。
+/// 反检测自检:在设置页点一下,把"别的 App(比如 آمـر)能读到的、会暴露定位伪装的信号"写进诊断日志,
+/// 并按信号估算一个"被检测概率"(detection estimate,5%–95%)。
+/// 纯读取,不改任何网络配置。
 enum ExposureCheck {
 
-    static func run() {
-        DiagLog.add("[Check] ===== self-exposure check (what another app can read) =====")
-        reportProxy()
-        reportInterfaces()
-        reportDNS()
-        DiagLog.add("[Check] cert: iOS 没有公开 API 可枚举用户安装的根证书(SecTrustCopyAnchorCertificates 在 iOS 不可用),CA 名称不会暴露给 App")
-        checkPublicIPLocation()
-        DiagLog.add("[Check] ===== end =====")
+    private final class Report {
+        var proxyEnabled = false
+        var globalProxy = false
+        var matchDomains: [String] = []
+        var vpnInterfaces: [String] = []
+        var dnsServers: [String] = []
+        var publicIP = ""
+        var ipCountry = ""
+        var ipCountryCode = ""
+        var ipCity = ""
+        var distanceKm: Double = -1
     }
 
-    /// 1) 系统代理。PacketTunnel 的 proxySettings 会出现在 CFNetworkCopySystemProxySettings() 的字典里,
-    ///    别的 App 一行代码就能看到 127.0.0.1:8888 —— 这是本方案最大的暴露面。
-    private static func reportProxy() {
+    static func run() {
+        let report = Report()
+        DiagLog.add("[Check] ===== self-exposure check (what another app can read) =====")
+        reportProxy(report)
+        reportInterfaces(report)
+        reportDNS(report)
+        DiagLog.add("[Check] cert: iOS 没有公开 API 可枚举用户安装的根证书(SecTrustCopyAnchorCertificates 在 iOS 不可用),CA 名称不会暴露给 App")
+        reportCompatibility()
+        checkPublicIPLocation(report) {
+            logEstimate(report)
+            DiagLog.add("[Check] ===== end =====")
+        }
+    }
+
+    // MARK: - 逐项检查
+
+    /// 1) 系统代理。PacketTunnel 的 proxySettings 会出现在 CFNetworkCopySystemProxySettings() 的字典里。
+    private static func reportProxy(_ report: Report) {
         guard let raw = CFNetworkCopySystemProxySettings()?.takeRetainedValue() else {
             DiagLog.add("[Check] proxy: CFNetworkCopySystemProxySettings() returned nil")
             return
@@ -33,8 +53,11 @@ enum ExposureCheck {
         let httpsOn = (settings["HTTPSEnable"] as? Int) ?? 0
         let httpsHost = (settings["HTTPSProxy"] as? String) ?? "-"
         let httpsPort = (settings["HTTPSPort"] as? Int) ?? 0
-        DiagLog.add("[Check] proxy: http=\(httpOn) \(httpHost):\(httpPort) https=\(httpsOn) \(httpsHost):\(httpsPort)")
+        report.proxyEnabled = httpOn != 0 || httpsOn != 0
         let matchDomains = (settings["MatchDomains"] as? [String]) ?? []
+        report.matchDomains = matchDomains
+        report.globalProxy = report.proxyEnabled && matchDomains.isEmpty
+        DiagLog.add("[Check] proxy: http=\(httpOn) \(httpHost):\(httpPort) https=\(httpsOn) \(httpsHost):\(httpsPort)")
         if matchDomains.isEmpty {
             DiagLog.add("[Check] proxy: MatchDomains=none(全局代理 —— 所有 App 都会看到代理已开启)")
         } else {
@@ -43,7 +66,7 @@ enum ExposureCheck {
     }
 
     /// 2) VPN 虚拟网卡。PacketTunnel 开着时一定有 utunN,getifaddrs 一眼可见。
-    private static func reportInterfaces() {
+    private static func reportInterfaces(_ report: Report) {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else {
             DiagLog.add("[Check] interfaces: getifaddrs failed")
@@ -62,16 +85,18 @@ enum ExposureCheck {
         let vpnLike = names
             .filter { $0.hasPrefix("utun") || $0.hasPrefix("ppp") || $0.hasPrefix("ipsec") }
             .sorted()
+        report.vpnInterfaces = vpnLike
         DiagLog.add("[Check] interfaces: vpn-like=\(vpnLike.joined(separator: ",")) (有 utun = VPN 开启)")
     }
 
-    /// 3) DNS。/etc/resolv.conf 多数 iOS 版本可读,能看出隧道 DNS 是不是"异常/外国"的解析器。
-    private static func reportDNS() {
+    /// 3) DNS。/etc/resolv.conf 多数 iOS 版本可读。
+    private static func reportDNS(_ report: Report) {
         let text = (try? String(contentsOfFile: "/etc/resolv.conf", encoding: .utf8)) ?? ""
         let servers = text
             .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
             .filter { $0.hasPrefix("nameserver") }
+        report.dnsServers = servers
         if servers.isEmpty {
             DiagLog.add("[Check] dns: /etc/resolv.conf unreadable/empty")
         } else {
@@ -79,44 +104,106 @@ enum ExposureCheck {
         }
     }
 
-    /// 4) 服务端看到的出口 IP。定位伪装改不了出口 IP;这里查 IP 的国家/城市并与伪装坐标比对,
-    ///    如果 IP 在沙特境外,服务端一比就能看出"定位在沙特、连接来自国外"。
-    private static func checkPublicIPLocation() {
-        guard let url = URL(string: "http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,lat,lon,query") else { return }
+    /// 4) 服务端看到的出口 IP。定位伪装改不了出口 IP;查 IP 的国家/城市并与伪装坐标比对。
+    /// 使用 HTTPS 的 ipapi.co(免费、无需 key);在 All traffic + 上游代理模式下也走上游,看到的就是服务端看到的 IP。
+    private static func checkPublicIPLocation(_ report: Report, completion: @escaping () -> Void) {
+        guard let url = URL(string: "https://ipapi.co/json/") else {
+            completion()
+            return
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         URLSession.shared.dataTask(with: request) { data, _, error in
-            if let error = error {
-                DiagLog.add("[Check] ip: lookup failed (\(error.localizedDescription))")
-                return
-            }
-            guard let data = data,
-                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  (json["status"] as? String) == "success" else {
-                DiagLog.add("[Check] ip: lookup returned unexpected response")
-                return
-            }
-            let ip = (json["query"] as? String) ?? "?"
-            let code = (json["countryCode"] as? String) ?? "?"
-            let country = (json["country"] as? String) ?? "?"
-            let city = (json["city"] as? String) ?? "?"
-            let ipLat = (json["lat"] as? Double) ?? 0
-            let ipLon = (json["lon"] as? Double) ?? 0
-            DiagLog.add("[Check] ip: \(ip) → \(city), \(country) (\(code))")
-            if code != "SA" {
-                DiagLog.add("[Check] ⚠️ 出口 IP 不在沙特(\(country)) —— 服务端会看出连接来自国外;伪装改不了出口 IP,需要在沙特本地网络下,或在 Proxy Scope 选 All traffic 并配置沙特上游代理")
-            }
-            guard let coords = LocationConfiguration.shared.currentCoordinates else {
-                DiagLog.add("[Check] ip: no spoofed location to compare")
-                return
-            }
-            let km = distanceKm(ipLat, ipLon, coords.latitude, coords.longitude)
-            if km > 50 {
-                DiagLog.add("[Check] ⚠️ IP 位置与伪装坐标相距 \(Int(km)) km —— 服务端对比 IP/定位会看出异常")
-            } else {
-                DiagLog.add("[Check] ip: 与伪装坐标相距 \(Int(km)) km ✓")
+            DispatchQueue.main.async {
+                defer { completion() }
+                if let error = error {
+                    DiagLog.add("[Check] ip: lookup failed (\(error.localizedDescription))")
+                    return
+                }
+                guard let data = data,
+                      let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    DiagLog.add("[Check] ip: lookup returned unexpected response")
+                    return
+                }
+                let ip = (json["ip"] as? String) ?? "?"
+                let code = (json["country_code"] as? String) ?? "?"
+                let country = (json["country_name"] as? String) ?? "?"
+                let city = (json["city"] as? String) ?? "?"
+                let ipLat = (json["latitude"] as? Double) ?? 0
+                let ipLon = (json["longitude"] as? Double) ?? 0
+                report.publicIP = ip
+                report.ipCountryCode = code
+                report.ipCountry = country
+                report.ipCity = city
+                DiagLog.add("[Check] ip: \(ip) → \(city), \(country) (\(code))")
+                if code != "SA" {
+                    DiagLog.add("[Check] ⚠️ 出口 IP 不在沙特(\(country)) —— 服务端会看出连接来自国外;伪装改不了出口 IP,需要在沙特本地网络下,或在 Proxy Scope 选 All traffic 并配置沙特上游代理")
+                }
+                guard let coords = LocationConfiguration.shared.currentCoordinates else {
+                    DiagLog.add("[Check] ip: no spoofed location to compare")
+                    return
+                }
+                let km = distanceKm(ipLat, ipLon, coords.latitude, coords.longitude)
+                report.distanceKm = km
+                if km > 50 {
+                    DiagLog.add("[Check] ⚠️ IP 位置与伪装坐标相距 \(Int(km)) km —— 服务端对比 IP/定位会看出异常")
+                } else {
+                    DiagLog.add("[Check] ip: 与伪装坐标相距 \(Int(km)) km ✓")
+                }
             }
         }.resume()
+    }
+
+    /// 5) iOS 版本兼容性提示:从 2026-11-04 起,多个 iOS 版本(26.2.1/26.5/26.7、18.5/18.7 等)
+    /// 报 location 服务 MITM 被 trustd 证书固定(pinning)拒绝;iOS 27 beta 6 起拒绝非 Apple CA(即使已完全信任)。
+    /// iOS 26+ 的 locationd 会把定位缓存在内存,设置后需重启设备才能生效(开关定位服务不够)。
+    private static func reportCompatibility() {
+        let version = UIDevice.current.systemVersion
+        DiagLog.add("[Check] iOS \(version)")
+        let parts = version.split(separator: ".").compactMap { Int($0) }
+        let major = parts.first ?? 0
+        let minor = parts.count > 1 ? parts[1] : 0
+        if major >= 27 {
+            DiagLog.add("[Check] ⚠️ iOS 27+: Apple rejects non-Apple CA for location service (pinned) — MITM may not work at all")
+        } else if major == 26 || (major == 18 && minor >= 5) {
+            DiagLog.add("[Check] ⚠️ iOS \(version): location MITM may be rejected by trustd pinning for gs-loc.apple.com (reported since 2026-11-04)")
+        }
+        if major >= 26 {
+            DiagLog.add("[Check] ℹ️ iOS 26+: locationd caches fixes — restart the device after setting the location; toggling Location Services is not enough")
+        }
+    }
+
+    // MARK: - 概率估算
+
+    private static func logEstimate(_ report: Report) {
+        var score = 5
+        var factors: [String] = []
+
+        if report.proxyEnabled {
+            if report.globalProxy {
+                score += 25
+                factors.append("proxy global +25")
+            } else {
+                score += 15
+                factors.append("proxy for apple domains +15")
+            }
+        }
+        if !report.vpnInterfaces.isEmpty {
+            score += 20
+            factors.append("vpn utun +20")
+        }
+        if !report.ipCountryCode.isEmpty && report.ipCountryCode != "SA" {
+            score += 30
+            factors.append("ip outside Saudi +30")
+        }
+        if report.distanceKm > 50 {
+            score += 15
+            factors.append("ip vs spoof > 50 km +15")
+        }
+        score = min(95, score)
+
+        let detail = factors.isEmpty ? "no extra exposure found" : factors.joined(separator: ", ")
+        DiagLog.add("[Check] detection estimate: \(score)% (base 5 for CoreLocation spoof, \(detail))")
     }
 
     private static func distanceKm(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {

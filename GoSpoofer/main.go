@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -9,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
@@ -17,9 +15,7 @@ import (
 	"io"
 	"log"
 	"math/big"
-	"net"
 	"net/http"
-	neturl "net/url"
 	"runtime/cgo"
 	"strings"
 	"sync"
@@ -40,10 +36,6 @@ var globalCACert *tls.Certificate
 var spoofLat float64 = 0.0
 var spoofLon float64 = 0.0
 var spoofingEnabled bool = false
-
-// 服务器能看到的出口 IP 没法用定位伪装改掉;若用户在沙特境外,把本地代理的上游指到一个沙特 HTTP 代理,
-// 让 آمـر 服务端看到的来源 IP 变成沙特。格式 host:port 或 http://user:pass@host:port。
-var upstreamProxyURL string
 
 // 诊断日志环形缓冲:最近 maxLogEntries 条 logEvent 调用,带时间戳。
 // drainlogs 导出函数返回缓冲内容(C 串)给 Tunnel→App 诊断面板,clear 缓冲。
@@ -139,14 +131,6 @@ func golocationspoofer_startproxy(certData *C.char, keyData *C.char, lat C.doubl
 	proxy := goproxy.NewProxyHttpServer()
 	proxy.Verbose = false
 
-	if upstreamProxyURL != "" {
-		if u, err := neturl.Parse(upstreamProxyURL); err == nil && u.Host != "" {
-			proxy.Tr.Proxy = http.ProxyURL(u)
-			proxy.ConnectDial = upstreamConnectDial(u)
-			log.Printf("Chaining outbound traffic via upstream proxy %s", redactProxyURL(u))
-		}
-	}
-
 	if globalCACert != nil {
 		setupMITM(proxy, globalCACert)
 		setupCertServing(proxy, globalCACert)
@@ -204,89 +188,6 @@ func golocationspoofer_getcoords() (lat, lon C.double, enabled C.int) {
 		e = 1
 	}
 	return C.double(spoofLat), C.double(spoofLon), e
-}
-
-//export golocationspoofer_setupstream
-func golocationspoofer_setupstream(cURL *C.char) C.int {
-	if cURL == nil {
-		upstreamProxyURL = ""
-		log.Printf("Upstream proxy cleared (direct)")
-		return 0
-	}
-	s := strings.TrimSpace(C.GoString(cURL))
-	if s == "" {
-		upstreamProxyURL = ""
-		log.Printf("Upstream proxy cleared (direct)")
-		return 0
-	}
-	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
-		s = "http://" + s
-	}
-	u, err := neturl.Parse(s)
-	if err != nil || u.Host == "" {
-		log.Printf("Invalid upstream proxy %q: %v", s, err)
-		return 1
-	}
-	upstreamProxyURL = s
-	log.Printf("Upstream proxy set: %s", redactProxyURL(u))
-	return 0
-}
-
-func redactProxyURL(u *neturl.URL) string {
-	clean := *u
-	clean.User = nil
-	return clean.String()
-}
-
-// upstreamConnectDial 让 goproxy 的 HTTPS 透传(CONNECT)也走上游 HTTP 代理,
-// 否则 CONNECT 直连会泄露设备的真实出口 IP。
-func upstreamConnectDial(u *neturl.URL) func(network, addr string) (net.Conn, error) {
-	proxyAddr := u.Host
-	if _, _, err := net.SplitHostPort(proxyAddr); err != nil {
-		port := "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-		proxyAddr = net.JoinHostPort(proxyAddr, port)
-	}
-	return func(network, addr string) (net.Conn, error) {
-		conn, err := net.DialTimeout("tcp", proxyAddr, 15*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		head := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Connection: Keep-Alive\r\n", addr, addr)
-		if u.User != nil {
-			pass, _ := u.User.Password()
-			token := base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + pass))
-			head += "Proxy-Authorization: Basic " + token + "\r\n"
-		}
-		head += "\r\n"
-		if _, err := conn.Write([]byte(head)); err != nil {
-			conn.Close()
-			return nil, err
-		}
-		br := bufio.NewReader(conn)
-		resp, err := http.ReadResponse(br, &http.Request{Method: "CONNECT"})
-		if err != nil {
-			conn.Close()
-			return nil, err
-		}
-		if resp.StatusCode != http.StatusOK {
-			conn.Close()
-			return nil, fmt.Errorf("upstream proxy CONNECT %s: %s", addr, resp.Status)
-		}
-		return &bufferedConn{Conn: conn, r: br}, nil
-	}
-}
-
-// bufferedConn 保留 ReadResponse 已经读进 bufio 的字节,避免 CONNECT 响应后第一包数据丢失。
-type bufferedConn struct {
-	net.Conn
-	r *bufio.Reader
-}
-
-func (c *bufferedConn) Read(p []byte) (int, error) {
-	return c.r.Read(p)
 }
 
 func setupMITM(proxy *goproxy.ProxyHttpServer, cert *tls.Certificate) {
@@ -409,10 +310,12 @@ func handleLocationRequest(req *http.Request) (*http.Request, *http.Response) {
 
 	// raw wire 递归 splice:只动 Location.Latitude(tag 1 varint)/Longitude(tag 2 varint)的字节,
 	// 其他所有字段(HorizontalAccuracy/Altitude/未知 tag/NumCellResults/DeviceType 等)wire 字节级保留。
+	// 同时重写 CellTowerResponse(tag 22)里每个 CellTower 的 Location —— 4G/5G 下 locationd
+	// 用基站定位,Wi-Fi 改写覆盖不到(cell_tower_request tag 25 是请求侧,不动)。
 	lat := IntFromCoord(spoofLat)
 	lon := IntFromCoord(spoofLon)
-	newPayload, modifiedFields := rewriteAppleWLocCoords(arpc.Payload, lat, lon)
-	logEvent(fmt.Sprintf("raw wire rewrite done in=%d B out=%d B modified %d lat/lon fields (spoof=(%.6f, %.6f))", len(arpc.Payload), len(newPayload), modifiedFields, spoofLat, spoofLon))
+	newPayload, modifiedFields, cellCount := rewriteAppleWLocCoords(arpc.Payload, lat, lon)
+	logEvent(fmt.Sprintf("raw wire rewrite done in=%d B out=%d B modified %d lat/lon fields, %d cell towers (spoof=(%.6f, %.6f))", len(arpc.Payload), len(newPayload), modifiedFields, cellCount, spoofLat, spoofLon))
 
 	// 手工构造 ARPC 响应:magic 8B + 大端 2B 长度 + payload
 	initialBytes, _ := hex.DecodeString("0001000000010000")
@@ -514,38 +417,54 @@ func SerializeProto(p proto.Message, initial []byte) ([]byte, error) {
 
 func main() {}
 // rewriteAppleWLocCoords 在 AppleWLoc 原始 wire bytes 上扫描所有 WifiDevices(tag=2 LEN),
-// 对每个 WifiDevice 递归调用 rewriteWifiDevice 把 lat/lon 改成 spoof 坐标。
-// 其他顶层字段(NumCellResults/CellTowerResponse/DeviceType/未知 tag 等)wire 字节级原样保留。
+// 对每个 WifiDevice 递归调用 rewriteWifiDevice 把 lat/lon 改成 spoof 坐标;
+// 同样扫描 CellTowerResponse(tag=22 LEN,重复字段)对每个 CellTower 递归 rewriteCellTower。
+// 其他顶层字段(NumCellResults/DeviceType/CellTowerRequest tag 25/未知 tag 等)wire 字节级原样保留。
 // 解析失败原样返回(透传),由调用方继续走 Apple 真响应路径。
-func rewriteAppleWLocCoords(payload []byte, lat, lon int64) ([]byte, int) {
+// 返回值:(新 payload, wifi 侧修改的 lat/lon 字段数, 处理的基站数)。
+func rewriteAppleWLocCoords(payload []byte, lat, lon int64) ([]byte, int, int) {
 	out := make([]byte, 0, len(payload))
 	modified := 0
+	cellCount := 0
 	b := payload
 	for len(b) > 0 {
 		num, typ, tagLen := protowire.ConsumeTag(b)
 		if tagLen < 0 {
-			return payload, modified
+			return payload, modified, cellCount
 		}
 		if num == 2 && typ == protowire.BytesType {
 			wdBytes, valLen := protowire.ConsumeBytes(b[tagLen:])
 			if valLen < 0 {
-				return payload, modified
+				return payload, modified, cellCount
 			}
 			newWd, sub := rewriteWifiDevice(wdBytes, lat, lon)
 			modified += sub
 			out = protowire.AppendTag(out, 2, protowire.BytesType)
 			out = protowire.AppendBytes(out, newWd)
 			b = b[tagLen+valLen:]
+		} else if num == 22 && typ == protowire.BytesType {
+			// CellTowerResponse(repeated CellTower):重写其中 Location(tag=5),
+			// MCC/MNC/CellId/TacId/Uarfcn/Pid 保留 —— 基站标识不变,只改其记录的位置。
+			ctBytes, valLen := protowire.ConsumeBytes(b[tagLen:])
+			if valLen < 0 {
+				return payload, modified, cellCount
+			}
+			newCt, sub := rewriteCellTower(ctBytes, lat, lon)
+			modified += sub
+			cellCount++
+			out = protowire.AppendTag(out, 22, protowire.BytesType)
+			out = protowire.AppendBytes(out, newCt)
+			b = b[tagLen+valLen:]
 		} else {
 			n := protowire.ConsumeFieldValue(num, typ, b[tagLen:])
 			if n < 0 {
-				return payload, modified
+				return payload, modified, cellCount
 			}
 			out = append(out, b[:tagLen+n]...)
 			b = b[tagLen+n:]
 		}
 	}
-	return out, modified
+	return out, modified, cellCount
 }
 
 // rewriteWifiDevice 在 WifiDevice wire bytes 上找 Location(tag=2 LEN)子消息执行替换。
@@ -587,6 +506,49 @@ func rewriteWifiDevice(wd []byte, lat, lon int64) ([]byte, int) {
 		// (lat/lon + 精度/海拔/运动状态 meta,与真实 Apple 响应字段一致)。
 		loc, sub := rewriteLocation(nil, lat, lon)
 		out = protowire.AppendTag(out, 2, protowire.BytesType)
+		out = protowire.AppendBytes(out, loc)
+		modified += sub
+	}
+	return out, modified
+}
+
+// rewriteCellTower 在 CellTower wire bytes 上找 Location(tag=5 LEN)子消息执行替换。
+// 若 CellTower 不含 Location,则在末尾注入完整新 Location(与 rewriteWifiDevice 的注入语义一致)。
+// MCC/MNC/CellId/TacId/Uarfcn/Pid 等基站标识字段 wire 字节级保留。
+func rewriteCellTower(ct []byte, lat, lon int64) ([]byte, int) {
+	out := make([]byte, 0, len(ct)+24)
+	modified := 0
+	locationSeen := false
+	b := ct
+	for len(b) > 0 {
+		num, typ, tagLen := protowire.ConsumeTag(b)
+		if tagLen < 0 {
+			return ct, modified
+		}
+		if num == 5 && typ == protowire.BytesType {
+			locationSeen = true
+			locBytes, valLen := protowire.ConsumeBytes(b[tagLen:])
+			if valLen < 0 {
+				return ct, modified
+			}
+			newLoc, sub := rewriteLocation(locBytes, lat, lon)
+			modified += sub
+			out = protowire.AppendTag(out, 5, protowire.BytesType)
+			out = protowire.AppendBytes(out, newLoc)
+			b = b[tagLen+valLen:]
+		} else {
+			n := protowire.ConsumeFieldValue(num, typ, b[tagLen:])
+			if n < 0 {
+				return ct, modified
+			}
+			out = append(out, b[:tagLen+n]...)
+			b = b[tagLen+n:]
+		}
+	}
+	if !locationSeen {
+		// 请求侧/无位置的 CellTower 注入完整 Location(lat/lon + 精度/海拔/运动状态 meta)
+		loc, sub := rewriteLocation(nil, lat, lon)
+		out = protowire.AppendTag(out, 5, protowire.BytesType)
 		out = protowire.AppendBytes(out, loc)
 		modified += sub
 	}

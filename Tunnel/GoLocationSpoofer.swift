@@ -5,6 +5,7 @@
 //  Swift wrapper for Go location spoofing library
 //
 
+import Darwin
 import Foundation
 import os.log
 
@@ -83,18 +84,32 @@ class GoLocationSpoofer {
         return nil
     }
 
-    /// 设置上游 HTTP 代理(沙特境内),让服务端看到的来源 IP 变成沙特;传 nil 表示直连。
-    /// 必须在 startProxy 之前调用。
+    /// 设置上游 HTTP 代理(沙特境内),让服务端看到的来源 IP 变成沙特;传 nil/空 表示直连。
+    /// 通过本地上游中继(UpstreamRelay,支持 Basic 认证)把 HTTPS_PROXY 指向 127.0.0.1:8890,
+    /// goproxy 的 dialerFromEnv / http.ProxyFromEnvironment 会用它。必须在 startProxy 之前调用。
     @discardableResult
     func setUpstreamProxy(_ address: String?) -> Bool {
         let trimmed = (address ?? "").trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
-            return golocationspoofer_setupstream(nil) == 0
+            UpstreamRelay.shared.stop()
+            unsetenv("HTTP_PROXY")
+            unsetenv("http_proxy")
+            unsetenv("HTTPS_PROXY")
+            unsetenv("https_proxy")
+            os_log("Upstream proxy cleared (direct)", log: OSLog.default, type: .info)
+            return true
         }
-        let result = trimmed.withCString { cStr in
-            golocationspoofer_setupstream(UnsafeMutablePointer<CChar>(mutating: cStr))
+        guard UpstreamRelay.shared.start(upstream: trimmed) else {
+            os_log("Upstream proxy rejected (invalid format)", log: OSLog.default, type: .error)
+            return false
         }
-        return result == 0
+        let local = "http://127.0.0.1:\(UpstreamRelay.shared.listenPort)"
+        unsetenv("HTTP_PROXY")
+        unsetenv("http_proxy")
+        setenv("HTTPS_PROXY", local, 1)
+        setenv("https_proxy", local, 1)
+        os_log("Upstream proxy relay set via environment", log: OSLog.default, type: .info)
+        return true
     }
 
     func startProxy(lat: Double?, lon: Double?) -> Bool {
