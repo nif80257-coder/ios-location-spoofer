@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
@@ -15,7 +17,9 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
+	neturl "net/url"
 	"runtime/cgo"
 	"strings"
 	"sync"
@@ -36,6 +40,10 @@ var globalCACert *tls.Certificate
 var spoofLat float64 = 0.0
 var spoofLon float64 = 0.0
 var spoofingEnabled bool = false
+
+// 服务器能看到的出口 IP 没法用定位伪装改掉;若用户在沙特境外,把本地代理的上游指到一个沙特 HTTP 代理,
+// 让 آمـر 服务端看到的来源 IP 变成沙特。格式 host:port 或 http://user:pass@host:port。
+var upstreamProxyURL string
 
 // 诊断日志环形缓冲:最近 maxLogEntries 条 logEvent 调用,带时间戳。
 // drainlogs 导出函数返回缓冲内容(C 串)给 Tunnel→App 诊断面板,clear 缓冲。
@@ -131,6 +139,14 @@ func golocationspoofer_startproxy(certData *C.char, keyData *C.char, lat C.doubl
 	proxy := goproxy.NewProxyHttpServer()
 	proxy.Verbose = false
 
+	if upstreamProxyURL != "" {
+		if u, err := neturl.Parse(upstreamProxyURL); err == nil && u.Host != "" {
+			proxy.Tr.Proxy = http.ProxyURL(u)
+			proxy.ConnectDial = upstreamConnectDial(u)
+			log.Printf("Chaining outbound traffic via upstream proxy %s", redactProxyURL(u))
+		}
+	}
+
 	if globalCACert != nil {
 		setupMITM(proxy, globalCACert)
 		setupCertServing(proxy, globalCACert)
@@ -188,6 +204,89 @@ func golocationspoofer_getcoords() (lat, lon C.double, enabled C.int) {
 		e = 1
 	}
 	return C.double(spoofLat), C.double(spoofLon), e
+}
+
+//export golocationspoofer_setupstream
+func golocationspoofer_setupstream(cURL *C.char) C.int {
+	if cURL == nil {
+		upstreamProxyURL = ""
+		log.Printf("Upstream proxy cleared (direct)")
+		return 0
+	}
+	s := strings.TrimSpace(C.GoString(cURL))
+	if s == "" {
+		upstreamProxyURL = ""
+		log.Printf("Upstream proxy cleared (direct)")
+		return 0
+	}
+	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		s = "http://" + s
+	}
+	u, err := neturl.Parse(s)
+	if err != nil || u.Host == "" {
+		log.Printf("Invalid upstream proxy %q: %v", s, err)
+		return 1
+	}
+	upstreamProxyURL = s
+	log.Printf("Upstream proxy set: %s", redactProxyURL(u))
+	return 0
+}
+
+func redactProxyURL(u *neturl.URL) string {
+	clean := *u
+	clean.User = nil
+	return clean.String()
+}
+
+// upstreamConnectDial 让 goproxy 的 HTTPS 透传(CONNECT)也走上游 HTTP 代理,
+// 否则 CONNECT 直连会泄露设备的真实出口 IP。
+func upstreamConnectDial(u *neturl.URL) func(network, addr string) (net.Conn, error) {
+	proxyAddr := u.Host
+	if _, _, err := net.SplitHostPort(proxyAddr); err != nil {
+		port := "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+		proxyAddr = net.JoinHostPort(proxyAddr, port)
+	}
+	return func(network, addr string) (net.Conn, error) {
+		conn, err := net.DialTimeout("tcp", proxyAddr, 15*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		head := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Connection: Keep-Alive\r\n", addr, addr)
+		if u.User != nil {
+			pass, _ := u.User.Password()
+			token := base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + pass))
+			head += "Proxy-Authorization: Basic " + token + "\r\n"
+		}
+		head += "\r\n"
+		if _, err := conn.Write([]byte(head)); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		br := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: "CONNECT"})
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			conn.Close()
+			return nil, fmt.Errorf("upstream proxy CONNECT %s: %s", addr, resp.Status)
+		}
+		return &bufferedConn{Conn: conn, r: br}, nil
+	}
+}
+
+// bufferedConn 保留 ReadResponse 已经读进 bufio 的字节,避免 CONNECT 响应后第一包数据丢失。
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
 }
 
 func setupMITM(proxy *goproxy.ProxyHttpServer, cert *tls.Certificate) {

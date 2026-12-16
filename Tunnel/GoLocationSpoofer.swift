@@ -83,6 +83,20 @@ class GoLocationSpoofer {
         return nil
     }
 
+    /// 设置上游 HTTP 代理(沙特境内),让服务端看到的来源 IP 变成沙特;传 nil 表示直连。
+    /// 必须在 startProxy 之前调用。
+    @discardableResult
+    func setUpstreamProxy(_ address: String?) -> Bool {
+        let trimmed = (address ?? "").trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            return golocationspoofer_setupstream(nil) == 0
+        }
+        let result = trimmed.withCString { cStr in
+            golocationspoofer_setupstream(UnsafeMutablePointer<CChar>(mutating: cStr))
+        }
+        return result == 0
+    }
+
     func startProxy(lat: Double?, lon: Double?) -> Bool {
         let certificates: (cert: String, key: String)
 
