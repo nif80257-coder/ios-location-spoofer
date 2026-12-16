@@ -7,17 +7,22 @@ import os.log
 /// 转发给真正的沙特上游代理,再把双向字节原样转运。只处理 CONNECT(HTTPS)。
 final class UpstreamRelay {
 
+    /// 共享实例(端口 8890)—— Tunnel 进程用它;App 进程测试请用独立端口实例,避免端口冲突。
     static let shared = UpstreamRelay()
 
-    let listenPort: UInt16 = 8890
+    let listenPort: UInt16
 
-    private let queue = DispatchQueue(label: "dev.duti.upstream-relay")
+    private let queue: DispatchQueue
     private var listener: NWListener?
     private var upstreamHost = ""
     private var upstreamPort: UInt16 = 80
     private var proxyAuthHeader: String?
 
-    private init() {}
+    /// port: 本地监听端口。App 内测试用 8891,避免与 Tunnel 进程的 8890 冲突。
+    init(listenPort: UInt16 = 8890) {
+        self.listenPort = listenPort
+        self.queue = DispatchQueue(label: "dev.duti.upstream-relay.\(listenPort)")
+    }
 
     /// 配置并启动中继。upstream 格式:host:port 或 http://user:pass@host:port。返回是否成功。
     @discardableResult
