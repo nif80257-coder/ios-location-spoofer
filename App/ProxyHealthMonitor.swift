@@ -132,8 +132,11 @@ final class ProxyHealthMonitor: ObservableObject {
             self.save(next)
             // مجموعة البروكسي: عدّاد الفشل المتتالي + التبديل التلقائي عند فشلين
             ProxyPool.shared.noteHealth(next.status, forUpstream: upstream)
-            // Live Activity: حدّث سطر حالة البروكسي المعروض
-            LiveActivityManager.shared.updateProxyStatus(self.latencyText)
+            // Live Activity: حدّث سطر حالة البروكسي المعروض (مدير الـ Live Activity معزول للممثل الرئيسي)
+            let statusLine = self.latencyText
+            Task { @MainActor in
+                LiveActivityManager.shared.updateProxyStatus(statusLine)
+            }
             self.testing = false
         }
     }
