@@ -1,4 +1,5 @@
 import ActivityKit
+import Foundation
 
 /// تعريف Live Activity الجلسة النشطة — يُترجم في هدف التطبيق وهدف الويدجت معًا (مجلد Shared).
 struct SpoofActivityAttributes: ActivityAttributes {
