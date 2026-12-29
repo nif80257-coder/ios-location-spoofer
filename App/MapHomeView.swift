@@ -1554,7 +1554,7 @@ struct MapHomeView: View {
 
     /// Auto-reconnect: عند تغيّر الشبكة أثناء جلسة نشطة — إن كان النفق قد سقط
     /// أعيد تشغيله بالإحداثيات الأخيرة (ما زالت في App Group) ثم يُعاد فحص التحقق عبر TCP.
-    private func handleNetworkChange(_ path: NWPath) {
+    private func handleNetworkChange(_ path: Network.NWPath) {
         guard NetworkReconnectMonitor.isAutoReconnectEnabled else { return }
         guard case .on = spoofingState else {
             DiagLog.add("[reconnect] network change ignored (spoofing not active)")
