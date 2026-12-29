@@ -185,7 +185,7 @@ final class FavoritesCloudSync {
 
         // تقليم شواهد الحذف القديمة
         if tombstones.count > maxTombstones {
-            tombstones = Dictionary(uniqueKeysWithValues: tombstones.sorted { $0.value > $1.value }.prefix(maxTombstones))
+            tombstones = Dictionary(uniqueKeysWithValues: tombstones.sorted { $0.value > $1.value }.prefix(maxTombstones).map { ($0.key, $0.value) })
         }
 
         let localChanged = mergedSaved != localSaved || mergedRecent != localRecent
