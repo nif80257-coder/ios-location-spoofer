@@ -247,6 +247,11 @@ struct MapHomeView: View {
             refreshVPNStatus()
             loadSavedLocations()
             loadRecentLocations()
+            // iCloud sync: يدمج المفضلة من أجهزة أخرى ثم يحدّث القوائم عند أي دمج
+            FavoritesCloudSync.shared.syncNow(onMerged: {
+                loadSavedLocations()
+                loadRecentLocations()
+            })
             confirmRetryCancelled = false
             // 启动时单次定位到用户真实位置,移地图镜头过去(失败/拒权保持默认)
             locationFetcher.onLocation = { coord in
@@ -942,6 +947,8 @@ struct MapHomeView: View {
         if let encoded = try? JSONEncoder().encode(recentLocations) {
             UserDefaults.standard.set(encoded, forKey: "recentLocations")
         }
+        // iCloud sync: ادفع التغيير لكل الأجهزة
+        FavoritesCloudSync.shared.noteRecentsChanged()
     }
 
     private func addToRecentLocations(name: String, latitude: Double, longitude: Double) {
@@ -1492,6 +1499,8 @@ struct MapHomeView: View {
         if let encoded = try? JSONEncoder().encode(savedLocations) {
             UserDefaults.standard.set(encoded, forKey: "savedLocations")
         }
+        // iCloud sync: ادفع التغيير لكل الأجهزة
+        FavoritesCloudSync.shared.noteFavoritesChanged()
     }
 
     private func addCurrentSelectionToFavorites() {
