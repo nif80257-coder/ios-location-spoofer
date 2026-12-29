@@ -208,3 +208,24 @@
 "The request reached the real Apple server — check the VPN is connected and the Proxy Scope, or iOS rejected our CA" = "وصل الطلب لسيرفر Apple الحقيقي — تأكد من اتصال الـ VPN ونطاق البروكسي، أو أن iOS رفضت شهادتنا";
 "The server presented the real Apple chain (%@) — check the VPN is connected and the Proxy Scope, or iOS rejected our CA" = "قدّم السيرفر سلسلة Apple الحقيقية (%@) — تأكد من اتصال الـ VPN ونطاق البروكسي، أو أن iOS رفضت شهادتنا";
 "Run the test to see whether iOS accepts our CA on this device" = "شغّل الاختبار لترى إن كانت iOS تقبل شهادتنا على هذا الجهاز";
+
+/* Spoof profiles */
+"Profiles" = "الملفات التعريفية";
+"Save current settings as profile" = "حفظ الإعدادات الحالية كملف تعريفي";
+"No profiles yet — add one from your current settings" = "لا ملفات بعد — أضف واحدًا من إعداداتك الحالية";
+"Profile" = "ملف تعريفي";
+"Name" = "الاسم";
+"Location name" = "اسم الموقع";
+"Latitude" = "خط العرض";
+"Longitude" = "خط الطول";
+"Proxy (empty = direct)" = "البروكسي (فارغ = مباشر)";
+"Scope" = "النطاق";
+"Movement mode" = "نمط الحركة";
+"Frozen" = "ثابت";
+"Gentle drift" = "انجراف ناعم";
+"Walking pace" = "سرعة مشي";
+"Route playback" = "تشغيل مسار";
+"Save Profile" = "حفظ الملف";
+"Edit Profile" = "تعديل الملف التعريفي";
+"Direct" = "مباشر";
+"Network" = "الشبكة";

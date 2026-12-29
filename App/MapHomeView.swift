@@ -140,6 +140,8 @@ struct MapHomeView: View {
     @State private var showFavoritesSheet = false
     @State private var showSettings = false
     @State private var showHistory = false
+    @State private var showProfilesEditor = false
+    @State private var spoofProfiles: [SpoofProfile] = SpoofProfileStore.load()
     @StateObject private var reconnectMonitor = NetworkReconnectMonitor()
     @State private var spoofingState: SpoofingState = .off
     @State private var justFavorited: Bool = false
@@ -242,6 +244,13 @@ struct MapHomeView: View {
         }
         .sheet(isPresented: $showHistory) {
             SessionHistoryView()
+        }
+        .sheet(isPresented: $showProfilesEditor) {
+            SpoofProfilesEditorView(
+                profiles: $spoofProfiles,
+                captureCurrent: captureCurrentProfile,
+                onApply: { applyProfile($0); showProfilesEditor = false }
+            )
         }
         .onAppear {
             refreshVPNStatus()
@@ -386,12 +395,76 @@ struct MapHomeView: View {
         )
     }
 
+    // Spoof profiles: شريط رقائق للتبديل السريع (بلمسة واحدة) + زر فتح شاشة الإدارة
+    private var profilesRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(spoofProfiles) { profile in
+                    Button(action: { applyProfile(profile) }) {
+                        VStack(spacing: 2) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.caption)
+                            Text(profile.name)
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.purple.opacity(0.10))
+                        .foregroundColor(.purple)
+                        .cornerRadius(10)
+                    }
+                }
+                Button(action: { showProfilesEditor = true }) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color.purple.opacity(0.10))
+                        .foregroundColor(.purple)
+                        .cornerRadius(10)
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    /// يلتقط الإعداد الحالي كملف تعريف: الموقع المحدد + البروكسي + النطاق + نمط الحركة.
+    private func captureCurrentProfile() -> SpoofProfile {
+        let coord = selectedCoordinate ?? spoofedDisplayCoord ?? lastKnownUserCoord
+            ?? CLLocationCoordinate2D(latitude: 24.7136, longitude: 46.6753)
+        let name = selectedLocationName ?? currentLocationName
+        return SpoofProfile(
+            name: name.isEmpty ? "Profile \(spoofProfiles.count + 1)" : name,
+            locationName: name.isEmpty ? "Unknown location" : name,
+            latitude: coord.latitude,
+            longitude: coord.longitude,
+            proxy: LocationConfiguration.shared.upstreamProxy,
+            scopeRaw: LocationConfiguration.shared.proxyScope.rawValue,
+            movementMode: LocationConfiguration.shared.movementMode
+        )
+    }
+
+    /// تطبيق ملف تعريف: بروكسي + نطاق + نمط حركة + تحميل الموقع في ورقة التفعيل (بلمسة واحدة).
+    private func applyProfile(_ profile: SpoofProfile) {
+        DiagLog.add("[profiles] applying \(profile.name) — proxy=\(profile.proxy.isEmpty ? "direct" : profile.proxy), scope=\(profile.scopeRaw), movement=\(profile.movementMode)")
+        LocationConfiguration.shared.upstreamProxy = profile.proxy
+        LocationConfiguration.shared.proxyScope = profile.scope
+        LocationConfiguration.shared.movementMode = profile.movementMode
+        applySelectedLocation(
+            name: profile.locationName,
+            coordinate: CLLocationCoordinate2D(latitude: profile.latitude, longitude: profile.longitude)
+        )
+    }
+
     // 底部卡片:搜索栏 + 输入联想 + 状态信息 + 主操作。
     // 顶圆角 + .regularMaterial 背景;由 safeAreaInset 挂载,内容始终完整可见。
     private var bottomCard: some View {
         VStack(spacing: 12) {
             interceptionCard
             cityPresetsRow
+            profilesRow
             searchBar
             if !searchCompleter.results.isEmpty && !searchText.isEmpty {
                 suggestionsList

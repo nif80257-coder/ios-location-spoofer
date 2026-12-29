@@ -34,6 +34,7 @@ class LocationConfiguration: ObservableObject {
         static let proxyScope = "proxy_scope"
         static let upstreamProxy = "proxy_upstream"
         static let savedUpstreams = "proxy_upstream_saved"
+        static let movementMode = "movement_mode"
     }
     
     private init() {
@@ -117,5 +118,14 @@ class LocationConfiguration: ObservableObject {
 
     func removeSavedUpstreamProxy(_ value: String) {
         savedUpstreamProxies = savedUpstreamProxies.filter { $0 != value }
+    }
+
+    /// نمط الحركة: 0=ثابت 1=انجراف 2=مشٍ 3=مسار (يُكتب في App Group ليقرأه النفق).
+    var movementMode: Int {
+        get { userDefaults.integer(forKey: Keys.movementMode) }
+        set {
+            userDefaults.set(newValue, forKey: Keys.movementMode)
+            userDefaults.synchronize()
+        }
     }
 }
