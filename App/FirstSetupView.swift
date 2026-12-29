@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import NetworkExtension
 
 /// 首次配置的 3 步(对外仍是 3 步,证书内部拆成"下载"和"安装"两屏)
@@ -77,15 +78,36 @@ struct FirstSetupView: View {
         }
         .alert("Confirm Profile Installed", isPresented: $showInstallConfirm) {
             Button("I've Installed It") { currentStep = .trust }
-            Button("Install", role: .cancel) { }
+            Button("Open Settings", role: .cancel) {
+                openSystemSettings(path: "General&path=VPNAndDeviceManagement")
+            }
         } message: {
-            Text("Please confirm you have installed the profile in Settings > General > VPN & Device Management. If not, go to Settings to complete the installation first, then come back and confirm.")
+            Text("If you already saved the profile to Files, finish installing it in Settings > General > VPN & Device Management. The Open Settings button takes you straight there — tap the downloaded profile and confirm Install.")
         }
         .alert("Confirm Certificate Trusted", isPresented: $showTrustConfirm) {
             Button("I've Trusted It") { confirmTrust() }
-            Button("Settings", role: .cancel) { }
+            Button("Open Settings", role: .cancel) {
+                openSystemSettings(path: "General&path=About")
+            }
         } message: {
-            Text("Please confirm you have enabled the switch for Location Spoofer CA in Settings > General > About > Certificate Trust Settings. If not, go to Settings to complete it, then come back and confirm.")
+            Text("Please enable the switch for Location Spoofer CA in Settings > General > About > Certificate Trust Settings. The Open Settings button takes you to About — scroll down to Certificate Trust Settings, enable it, then come back and confirm.")
+        }
+    }
+
+    /// يفتح تطبيق الإعدادات: يحاول رابطًا عميقًا لصفحة محددة، وإلا فبإعدادات التطبيق.
+    /// يستخدم صيغة completionHandler لأن صيغة open(:) المتزامنة أصبحت async في SDK الجديد.
+    private func openSystemSettings(path: String?) {
+        let fallback: (Bool) -> Void = { ok in
+            if !ok, let settings = URL(string: UIApplication.openSettingsURLString) {
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(settings, options: [:], completionHandler: nil)
+                }
+            }
+        }
+        if let path = path, let url = URL(string: "App-Prefs:\(path)") {
+            UIApplication.shared.open(url, options: [:], completionHandler: fallback)
+        } else if let settings = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(settings, options: [:], completionHandler: nil)
         }
     }
 
@@ -192,7 +214,7 @@ struct FirstSetupView: View {
             }
         case .cert:
             VStack(spacing: 12) {
-                Text("Tap the Share button below, choose \"Save to Files\", then open the Files app, tap the downloaded profile, and confirm Install. No VPN needed — the certificate ships inside the app.")
+                Text("Two ways to get the profile: tap the Share button below and choose \"Save to Files\", or open the Files app → On My iPhone → Location Spoofer → tap LocationSpoofer-CA.mobileconfig. Then tap it and confirm Install. No VPN needed — the certificate ships inside the app.")
                     .font(.body)
                     .multilineTextAlignment(.center)
                 Text("After installing, continue to the next step.")
@@ -210,9 +232,9 @@ struct FirstSetupView: View {
                             .cornerRadius(10)
                     }
                 } else {
-                    Text("Preparing profile…")
+                    Text("Profile could not be generated — force-quit the app and reopen it. If it keeps failing, send the Flow Logs to support.")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.red)
                 }
             }
         case .install:

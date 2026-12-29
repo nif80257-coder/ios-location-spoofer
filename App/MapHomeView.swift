@@ -95,6 +95,24 @@ private final class SearchCompleterHelper: NSObject, ObservableObject, MKLocalSe
     }
 }
 
+/// Saudi city presets: one tap centers the map, drops the pin, opens the location sheet.
+struct CityPreset {
+    let name: String
+    let latitude: Double
+    let longitude: Double
+}
+
+private let saudiCityPresets: [CityPreset] = [
+    CityPreset(name: "Riyadh", latitude: 24.7136, longitude: 46.6753),
+    CityPreset(name: "Jeddah", latitude: 21.4858, longitude: 39.1925),
+    CityPreset(name: "Makkah", latitude: 21.3891, longitude: 39.8579),
+    CityPreset(name: "Madinah", latitude: 24.5247, longitude: 39.5692),
+    CityPreset(name: "Dammam", latitude: 26.4207, longitude: 50.0888),
+    CityPreset(name: "Khobar", latitude: 26.2794, longitude: 50.2083),
+    CityPreset(name: "Abha", latitude: 18.2465, longitude: 42.5117),
+    CityPreset(name: "Tabuk", latitude: 28.3835, longitude: 36.5662),
+]
+
 struct MapHomeView: View {
     @State private var mapSelection: MapSelection<MKMapItem>?
     @State private var cameraPosition: MapCameraPosition = .region(
@@ -110,6 +128,10 @@ struct MapHomeView: View {
     @State private var showRestartLocationGuide = false
     @State private var showDisableGuide = false
     @State private var showRestartPhoneGuide = false
+    @State private var interceptionRetesting = false
+    @State private var interceptionTick = 0
+    @State private var showVerifySheet = false
+    @State private var confirmRetryCancelled = false
     @State private var currentLocationName: String = UserDefaults.standard.string(forKey: "currentLocationName") ?? ""
     @State private var vpnConnected: Bool = false
     @State private var vpnStatus: NEVPNStatus = .invalid
@@ -117,6 +139,8 @@ struct MapHomeView: View {
     @State private var recentLocations: [SavedLocation] = []
     @State private var showFavoritesSheet = false
     @State private var showSettings = false
+    @State private var showHistory = false
+    @StateObject private var reconnectMonitor = NetworkReconnectMonitor()
     @State private var spoofingState: SpoofingState = .off
     @State private var justFavorited: Bool = false
     @State private var lastErrorReason: String = ""
@@ -192,6 +216,12 @@ struct MapHomeView: View {
         .sheet(isPresented: $showRestartLocationGuide) {
             restartLocationGuide
         }
+        .sheet(isPresented: $showVerifySheet) {
+            VerificationSheetView {
+                showVerifySheet = false
+                finishSpoofingSetup()
+            }
+        }
         .alert("Disable Spoofing", isPresented: $showDisableGuide) {
             Button("Cancel", role: .cancel) { }
             Button("Disable", role: .destructive) {
@@ -210,10 +240,14 @@ struct MapHomeView: View {
             SettingsView()
                 .presentationDetents([.large])
         }
+        .sheet(isPresented: $showHistory) {
+            SessionHistoryView()
+        }
         .onAppear {
             refreshVPNStatus()
             loadSavedLocations()
             loadRecentLocations()
+            confirmRetryCancelled = false
             // 启动时单次定位到用户真实位置,移地图镜头过去(失败/拒权保持默认)
             locationFetcher.onLocation = { coord in
                 lastKnownUserCoord = coord
@@ -230,6 +264,22 @@ struct MapHomeView: View {
             let savedName = UserDefaults.standard.string(forKey: "currentLocationName") ?? ""
             if !savedName.isEmpty && vpnConnected {
                 spoofingState = .on(name: savedName)
+                // سجل الجلسات: التزييف ما زال نشطًا بعد إعادة فتح التطبيق —
+                // إذا فُقدت الجلسة المفتوحة بين التشغيلات افتُرحت جلسة استئناف
+                if let coord = LocationConfiguration.shared.currentCoordinates {
+                    SpoofSessionLog.shared.resumeIfNeeded(name: savedName, latitude: coord.latitude, longitude: coord.longitude)
+                }
+                // Geo-fence: مزامنة حالة المراقبة مع حالة التزييف عند فتح التطبيق
+                GeoFenceMonitor.shared.syncWithSpoofingState()
+                // Proxy health: مزامنة حالة المراقبة عند فتح التطبيق
+                ProxyHealthMonitor.shared.syncWithSpoofingState()
+                // Widget command: أمر بدء/إيقاف من الويدجت يُنفذ عند الفتح
+                handleWidgetCommand()
+                // Auto-reconnect: راقب تغيّر الشبكة بينما التزييف نشط والمفتاح مفعل
+                if NetworkReconnectMonitor.isAutoReconnectEnabled, case .on = spoofingState {
+                    reconnectMonitor.onChange = handleNetworkChange
+                    reconnectMonitor.start()
+                }
             } else if !savedName.isEmpty && !vpnConnected {
                 spoofingState = .off
             } else {
@@ -239,14 +289,104 @@ struct MapHomeView: View {
                 refreshVPNStatus()
             }
         }
+        .onDisappear {
+            // إلغاء أي إعادة محاولة معلقة فور مغادرة الشاشة
+            confirmRetryCancelled = true
+        }
     }
     // MARK: - 子视图
 
+
+    // بطاقة حالة الاعتراض: آخر نتيجة MITM + حالة الثقة، مع إعادة فحص وقفزة لإعدادات الثقة.
+    private var interceptionCard: some View {
+        let snapshot = InterceptionStatus.current
+        return HStack(spacing: 12) {
+            Image(systemName: snapshot.state.iconName)
+                .font(.title3)
+                .foregroundColor(snapshot.state.color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(snapshot.state.title)
+                    .font(.footnote)
+                    .fontWeight(.semibold)
+                Text(snapshot.state.subtitle(rootSummary: snapshot.rootSummary)
+                     + (snapshot.relativeTime.isEmpty ? "" : " · \(snapshot.relativeTime)"))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(3)
+            }
+            Spacer()
+            HStack(spacing: 8) {
+                Button(action: retestInterception) {
+                    Image(systemName: interceptionRetesting ? "hourglass" : "arrow.clockwise")
+                        .font(.body)
+                        .frame(width: 34, height: 34)
+                        .background(Color.blue.opacity(0.12))
+                        .foregroundColor(.blue)
+                        .clipShape(Circle())
+                }
+                .disabled(interceptionRetesting)
+                Button(action: { InterceptionStatus.openTrustSettings() }) {
+                    Image(systemName: "gearshape")
+                        .font(.body)
+                        .frame(width: 34, height: 34)
+                        .background(Color.blue.opacity(0.12))
+                        .foregroundColor(.blue)
+                        .clipShape(Circle())
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(UIColor.systemBackground).opacity(0.5))
+        .cornerRadius(12)
+        .padding(.horizontal, 12)
+    }
+
+    private func retestInterception() {
+        guard !interceptionRetesting else { return }
+        interceptionRetesting = true
+        DiagLog.add("[MITM card] retest requested from map card")
+        MitmTest.run { interceptionRetesting = false }
+    }
+
+    // Saudi city presets: one tap centers the map, drops the pin, opens the location sheet
+    private var cityPresetsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(saudiCityPresets, id: \.name) { city in
+                    Button(action: { applyCityPreset(city) }) {
+                        VStack(spacing: 2) {
+                            Image(systemName: "building.2")
+                                .font(.caption)
+                            Text(city.name)
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.blue.opacity(0.10))
+                        .foregroundColor(.blue)
+                        .cornerRadius(10)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func applyCityPreset(_ city: CityPreset) {
+        applySelectedLocation(
+            name: city.name,
+            coordinate: CLLocationCoordinate2D(latitude: city.latitude, longitude: city.longitude)
+        )
+    }
 
     // 底部卡片:搜索栏 + 输入联想 + 状态信息 + 主操作。
     // 顶圆角 + .regularMaterial 背景;由 safeAreaInset 挂载,内容始终完整可见。
     private var bottomCard: some View {
         VStack(spacing: 12) {
+            interceptionCard
+            cityPresetsRow
             searchBar
             if !searchCompleter.results.isEmpty && !searchText.isEmpty {
                 suggestionsList
@@ -337,18 +477,18 @@ struct MapHomeView: View {
         .padding(.horizontal, 16)
     }
 
-    // 状态文案(MapHomeView 内重写,不动 SpoofingState.swift)
+    // 状态文案(MapHomeView 内重写,不动 SpoofingState.swift) — مُعرَّبة عبر L10nTr
     private var statusPrimaryText: String {
         switch spoofingState {
-        case .off: return "Select a location to start spoofing"
-        case .pending(_, let isClosing): return isClosing ? "Disabling…" : "Activating…"
-        case .on(let name): return "Active: \(name)"
-        case .failed(let reason): return "Failed: \(reason)"
+        case .off: return L10nTr("Select a location to start spoofing")
+        case .pending(_, let isClosing): return L10nTr(isClosing ? "Disabling…" : "Activating…")
+        case .on(let name): return "\(L10nTr("Active")): \(name)"
+        case .failed(let reason): return "\(L10nTr("Failed")): \(reason)"
         }
     }
 
     private var statusSubText: String? {
-        if case .pending = spoofingState { return "Please restart Location Services" }
+        if case .pending = spoofingState { return L10nTr("Please restart Location Services") }
         return nil
     }
     private var indicatorColor: Color {
@@ -387,6 +527,14 @@ struct MapHomeView: View {
                 Image(systemName: "star.fill")
                     .font(.title3)
                     .foregroundColor(.yellow)
+                    .padding(12)
+                    .background(.regularMaterial)
+                    .clipShape(Circle())
+            }
+            Button(action: { showHistory = true }) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.title3)
+                    .foregroundColor(.purple)
                     .padding(12)
                     .background(.regularMaterial)
                     .clipShape(Circle())
@@ -514,6 +662,9 @@ struct MapHomeView: View {
                 .font(.title2).fontWeight(.bold)
             Text("Turn Location Services off and back on")
                 .font(.title3)
+            Text("On iOS 26 or later, restart the whole device after this — the system caches the old location and toggling alone is not enough.")
+                .font(.footnote)
+                .foregroundColor(.orange)
             VStack(alignment: .leading, spacing: 12) {
                 Text("① Open iPhone Settings").font(.body)
                 Text("② Tap Privacy & Security").font(.body)
@@ -526,25 +677,9 @@ struct MapHomeView: View {
             Spacer()
             Button("Done") {
                 showRestartLocationGuide = false
-                // pending → on
-                let name = UserDefaults.standard.string(forKey: "currentLocationName") ?? ""
-                DiagLog.add("User tapped [Done]: name=\(name), state→on, will stop VPN")
-                if !name.isEmpty {
-                    spoofingState = .on(name: name)
-                    // 镜头移到伪装位置,用户直观看到"已生效"
-                    if let target = spoofedDisplayCoord {
-                        lastKnownUserCoord = target  // 让"回到我的位置"按钮跳到伪装坐标
-                        withAnimation {
-                            cameraPosition = .region(MKCoordinateRegion(
-                                center: target,
-                                span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
-                            ))
-                        }
-                    }
-                }
-                // 定位已进系统缓存焊死,关 VPN 恢复全手机网络;伪装位置由 iOS 缓存维持,不受影响。
-                // 状态卡 .on 独立于 vpnConnected(全局观察者只刷 vpnStatus/vpnConnected,不重置 spoofingState)。
-                ContentView.vpnManager?.connection.stopVPNTunnel()
+                // فتح قائمة التحقق: الفحوصات الحية تحتاج VPN متصلًا، لذا الفصل يتم عند الإنهاء
+                showVerifySheet = true
+                DiagLog.add("[verify] opened after restart guide (VPN still connected)")
             }
             .font(.headline)
             .frame(maxWidth: .infinity)
@@ -785,35 +920,14 @@ struct MapHomeView: View {
         // 收藏/最近存原始 GCJ-02 坐标(用于显示和地图回显),设为定位时才在 setAsLocation 内转 WGS-84
         addToRecentLocations(name: name, latitude: coord.latitude, longitude: coord.longitude)
 
-        // 检查 VPN 状态,需要时自动连
+        // 检查 VPN 状态,需要时自动连(带最多 3 次整体重试)
         if !vpnConnected {
-            connectVPNForSpoofing(expectedLat: converted.latitude, expectedLon: converted.longitude) { success, errorMsg in
-                if success {
-                    DiagLog.add("[cold-start] connectVPNForSpoofing callback success → close sheet, show tutorial in 1s")
-                    // VPN 连上后,弹出"重启定位服务"教学
-                    DispatchQueue.main.async {
-                        showLocationSheet = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                            showRestartLocationGuide = true
-                            DiagLog.add("[cold-start] Restart Location Services tutorial shown")
-                            isSpoofing = false
-                        }
-                    }
-                } else {
-                    DispatchQueue.main.async {
-                        DiagLog.add("[cold-start] connectVPNForSpoofing callback failure:\(errorMsg ?? "unknown error"))")
-                        // 失败,显示具体原因
-                        spoofingState = .failed(reason: errorMsg ?? "unknown error")
-                        isSpoofing = false
-                        showLocationSheet = false
-                    }
-                }
-            }
+            connectVPNWithRetry(expectedLat: jitterLat, expectedLon: jitterLon)
         } else {
             // VPN 已连:无感重启 tunnel,让 Network Extension 重读新坐标。
             // 临时观察者驱动 stop→等disconnect→start→等connect 两阶段状态机,8 秒超时。
             showLocationSheet = false
-            restartVPNForNewCoordinates(expectedLat: converted.latitude, expectedLon: converted.longitude)
+            restartVPNWithRetry(expectedLat: jitterLat, expectedLon: jitterLon)
         }
     }
 
@@ -932,42 +1046,212 @@ struct MapHomeView: View {
         }
     }
 
+    /// استعلام إحداثيات Go عبر HTTP مباشر على 127.0.0.1:8888/coords — لا يعتمد على IPC إطلاقًا.
+    /// 127.0.0.1 مستثنى من قائمة البروكسي في إعدادات النفق، فالطلب يصل لسيرفر Go مباشرة.
+    private func queryGoCoordsViaTCP(completion: @escaping ((lat: Double, lon: Double, enabled: Bool)?) -> Void) {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:8888/coords")!)
+        request.timeoutInterval = 2
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            DispatchQueue.main.async {
+                guard error == nil, let data = data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let lat = obj["lat"] as? Double,
+                      let lon = obj["lon"] as? Double,
+                      let enabled = obj["enabled"] as? Bool else {
+                    completion(nil)
+                    return
+                }
+                completion((lat: lat, lon: lon, enabled: enabled))
+            }
+        }.resume()
+    }
+
     /// 弹"重启定位服务"教学前,确认 Go 已加载新坐标——根治 App Group UserDefaults 跨进程同步竞态。
     /// 循环 IPC 查询 Go 当前持有的坐标,与 expected(WGS-84)做 epsilon (1e-5) 比对。
     /// 匹配 → completion(true);不匹配或 IPC 失败 → 0.3 秒后重试;到总超时仍未匹配 → completion(false)。
-    private func confirmCoordsReady(expectedLat: Double, expectedLon: Double, timeout: TimeInterval, completion: @escaping (Bool) -> Void) {
+    private func confirmCoordsReady(expectedLat: Double, expectedLon: Double, timeout: TimeInterval, completion: @escaping (Bool, String?) -> Void) {
         let started = Date()
         let deadline = started.addingTimeInterval(timeout)
         DiagLog.add("[confirm] Starting expected=(\(String(format: "%.6f", expectedLat)), \(String(format: "%.6f", expectedLon))) timeout \(Int(timeout))s)")
 
         var attemptCount = 0
+        var lastTCPConnected = false
+        var lastTCPEnabled: Bool? = nil
+
+        func checkResult(_ result: (lat: Double, lon: Double, enabled: Bool)?, source: String, myAttempt: Int) {
+            if let r = result {
+                let dLat = abs(r.lat - expectedLat)
+                let dLon = abs(r.lon - expectedLon)
+                if dLat < 1e-5 && dLon < 1e-5 {
+                    let elapsed = Date().timeIntervalSince(started)
+                    DiagLog.add("[confirm] Attempt \(myAttempt) matched via \(source) Go=(\(String(format: "%.6f", r.lat)), \(String(format: "%.6f", r.lon))) enabled=\(r.enabled) (\(String(format: "%.2f", elapsed))s)")
+                    completion(true, nil)
+                    return
+                }
+                DiagLog.add("[confirm] Attempt \(myAttempt) mismatch via \(source) Go=(\(String(format: "%.6f", r.lat)), \(String(format: "%.6f", r.lon))) enabled=\(r.enabled) dLat=\(String(format: "%.6f", dLat)) dLon=\(String(format: "%.6f", dLon))")
+            } else {
+                DiagLog.add("[confirm] Attempt \(myAttempt) \(source) query failed, retry in 0.3s")
+            }
+            if Date() < deadline {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { attempt() }
+            } else {
+                let elapsed = Date().timeIntervalSince(started)
+                DiagLog.add("[confirm] Attempt \(myAttempt) timed out, coord confirmation gave up (\(String(format: "%.2f", elapsed))s)")
+                let reason: String
+                if !lastTCPConnected {
+                    reason = "Could not query the Go proxy over TCP. Please retry; if it persists, send the Flow Logs."
+                } else if lastTCPEnabled == false {
+                    reason = "The tunnel is running WITHOUT coordinates (spoofing disabled) — the tunnel cannot read the shared App Group data. Re-sign and install keeping the App Group entitlement for both the app and the tunnel."
+                } else {
+                    reason = "Coordinate confirmation timed out. Please retry."
+                }
+                completion(false, reason)
+            }
+        }
+
         func attempt() {
             attemptCount += 1
             let myAttempt = attemptCount
-            queryGoCoordsViaIPC { result in
-                if let r = result {
-                    let dLat = abs(r.lat - expectedLat)
-                    let dLon = abs(r.lon - expectedLon)
-                    if dLat < 1e-5 && dLon < 1e-5 {
-                        let elapsed = Date().timeIntervalSince(started)
-                        DiagLog.add("[confirm] Attempt \(myAttempt) matched Go=(\(String(format: "%.6f", r.lat)), \(String(format: "%.6f", r.lon))) enabled=\(r.enabled) (\(String(format: "%.2f", elapsed))s)")
-                        completion(true)
-                        return
+            // 首选 HTTP /coords 直连(不依赖 IPC),IPC 仅作回退。
+            queryGoCoordsViaTCP { tcp in
+                if let r = tcp {
+                    lastTCPConnected = true
+                    lastTCPEnabled = r.enabled
+                    checkResult((lat: r.lat, lon: r.lon, enabled: r.enabled), source: "TCP", myAttempt: myAttempt)
+                } else {
+                    queryGoCoordsViaIPC { result in
+                        checkResult(result, source: "IPC", myAttempt: myAttempt)
                     }
-                    DiagLog.add("[confirm] Attempt \(myAttempt) mismatch Go=(\(String(format: "%.6f", r.lat)), \(String(format: "%.6f", r.lon))) dLat=\(String(format: "%.6f", dLat)) dLon=\(String(format: "%.6f", dLon)), retry in 0.3s")
-                } else {
-                    DiagLog.add("[confirm] Attempt \(myAttempt) IPC failed, retry in 0.3s")
-                }
-                if Date() < deadline {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { attempt() }
-                } else {
-                    let elapsed = Date().timeIntervalSince(started)
-                    DiagLog.add("[confirm] Attempt \(myAttempt) timed out, coord confirmation gave up (\(String(format: "%.2f", elapsed))s))")
-                    completion(false)
                 }
             }
         }
         attempt()
+    }
+
+    /// فحص واحد (TCP probe + تأكيد الإحداثيات) بلا إعادة محاولة — التكرار في الطبقة الخارجية.
+    private func probeAndConfirm(expectedLat: Double, expectedLon: Double, completion: @escaping (Bool, String?) -> Void) {
+        DiagLog.add("[probe+confirm] starting (TCP probe 10s, confirm 15s)")
+        probeGoProxyReady(timeout: 10) { ready in
+            guard ready else {
+                completion(false, "Go proxy readiness timed out. Please retry.")
+                return
+            }
+            confirmCoordsReady(expectedLat: expectedLat, expectedLon: expectedLon, timeout: 15) { matched, reason in
+                completion(matched, reason)
+            }
+        }
+    }
+
+    /// إعادة محاولة إعادة تشغيل النفق بالكامل حتى 3 مرات مع تراجع ثانيتين — NE غير مستقر على الأجهزة الحقيقية.
+    /// تُلغى فورًا إذا غادر المستخدم الشاشة (confirmRetryCancelled في onDisappear).
+    private func restartVPNWithRetry(expectedLat: Double, expectedLon: Double) {
+        var attempt = 1
+        func run() {
+            guard !confirmRetryCancelled else {
+                DiagLog.add("[retry] cancelled (user left the screen)")
+                return
+            }
+            DiagLog.add("[retry] tunnel restart attempt \(attempt)/3")
+            restartVPNForNewCoordinates(expectedLat: expectedLat, expectedLon: expectedLon) { ok, reason in
+                if ok { return } // نجاح: واجهة النجاح ظهرت داخل الدالة
+                if attempt < 3 && !confirmRetryCancelled {
+                    attempt += 1
+                    DiagLog.add("[retry] restart attempt failed (\(reason ?? "unknown")) — retrying in 2s")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { run() }
+                } else {
+                    DiagLog.add("[retry] restart attempts exhausted")
+                    spoofingState = .failed(reason: reason ?? "Coordinate confirmation timed out. Please retry.")
+                    SpoofSessionLog.shared.end(reason: "Failed: \(reason ?? "coordinate confirmation timed out")")
+                    GeoFenceMonitor.shared.stop()
+                    ProxyHealthMonitor.shared.stop()
+                    LiveActivityManager.shared.endActivity()
+                    reconnectMonitor.stop()
+                    isSpoofing = false
+                }
+            }
+        }
+        run()
+    }
+
+    /// إعادة محاولة الاتصال البارد بالكامل حتى 3 مرات مع تراجع ثانيتين.
+    private func connectVPNWithRetry(expectedLat: Double, expectedLon: Double) {
+        var attempt = 1
+        func run() {
+            guard !confirmRetryCancelled else {
+                DiagLog.add("[retry] cancelled (user left the screen)")
+                return
+            }
+            DiagLog.add("[retry] VPN connect attempt \(attempt)/3")
+            connectVPNForSpoofing(expectedLat: expectedLat, expectedLon: expectedLon) { success, errorMsg in
+                if success {
+                    DiagLog.add("[retry] connect success → close sheet, show restart guide in 1s")
+                    DispatchQueue.main.async {
+                        showLocationSheet = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            showRestartLocationGuide = true
+                            DiagLog.add("[cold-start] Restart Location Services tutorial shown")
+                            isSpoofing = false
+                        }
+                    }
+                    return
+                }
+                if attempt < 3 && !confirmRetryCancelled {
+                    attempt += 1
+                    DiagLog.add("[retry] connect attempt failed (\(errorMsg ?? "unknown")) — retrying in 2s")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { run() }
+                } else {
+                    DiagLog.add("[retry] connect attempts exhausted")
+                    spoofingState = .failed(reason: errorMsg ?? "unknown error")
+                    SpoofSessionLog.shared.end(reason: "Failed: \(errorMsg ?? "VPN start failed")")
+                    GeoFenceMonitor.shared.stop()
+                    ProxyHealthMonitor.shared.stop()
+                    LiveActivityManager.shared.endActivity()
+                    reconnectMonitor.stop()
+                    isSpoofing = false
+                    showLocationSheet = false
+                }
+            }
+        }
+        run()
+    }
+
+    /// يُستدعى عند إنهاء قائمة التحقق: pending → on ثم فصل الـ VPN (الموقع صار مخزنًا في النظام).
+    private func finishSpoofingSetup() {
+        let name = UserDefaults.standard.string(forKey: "currentLocationName") ?? ""
+        DiagLog.add("[verify] finished: name=\(name), state→on, will stop VPN")
+        if !name.isEmpty {
+            spoofingState = .on(name: name)
+            // سجل الجلسات: التزييف صار نشطًا (الإحداثيات الأساسية في App Group)
+            if let coord = LocationConfiguration.shared.currentCoordinates {
+                SpoofSessionLog.shared.begin(name: name, latitude: coord.latitude, longitude: coord.longitude)
+            }
+            // Geo-fence: ابدأ مراقبة الابتعاد بهدوء إذا كان الخيار مفعلًا
+            GeoFenceMonitor.shared.startIfSpoofing()
+            // Proxy health: راقب صحة البروكسي الشمالي كل 15 دقيقة بينما التزييف نشط
+            ProxyHealthMonitor.shared.startIfSpoofing()
+            // Widget state: اكتب الحالة إلى App Group كي يستطيع الويدجت قراءتها
+            if let shared = UserDefaults(suiteName: "group.dev.duti.location-spoofer") {
+                shared.set(true, forKey: "widget_spoofing_active")
+                shared.set(name, forKey: "widget_spoofing_name")
+            }
+            // Live Activity: ابدأ عرض الجلسة على الـ Dynamic Island وقفل الشاشة
+            LiveActivityManager.shared.startActivity(
+                locationName: name,
+                proxyStatus: LocationConfiguration.shared.upstreamProxy.isEmpty ? "Direct" : LocationConfiguration.shared.upstreamProxy
+            )
+            // 镜头移到伪装位置,用户直观看到"已生效"
+            if let target = spoofedDisplayCoord {
+                lastKnownUserCoord = target  // 让"回到我的位置"按钮跳到伪装坐标
+                withAnimation {
+                    cameraPosition = .region(MKCoordinateRegion(
+                        center: target,
+                        span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
+                    ))
+                }
+            }
+        }
+        // 定位已进系统缓存焊死,关 VPN 恢复全手机网络;伪装位置由 iOS 缓存维持,不受影响。
+        ContentView.vpnManager?.connection.stopVPNTunnel()
     }
 
     /// 主动触发 VPN 连接(冷启动场景)。事件驱动等 .connected,然后给 Go 代理一段就绪缓冲再回调。
@@ -995,22 +1279,14 @@ struct MapHomeView: View {
                         NotificationCenter.default.removeObserver(observer)
                     }
                     if ok {
-                        DiagLog.add("[cold-start] VPN connected, starting Go proxy readiness probe (timeout 10s)")
-                        probeGoProxyReady(timeout: 10) { ready in
-                            if ready {
-                                DiagLog.add("[cold-start] Go TCP ready, starting coord confirmation (timeout 15s)")
-                                confirmCoordsReady(expectedLat: expectedLat, expectedLon: expectedLon, timeout: 15) { matched in
-                                    if matched {
-                                        DiagLog.add("[cold-start] Coords confirmed, callback completion(true)")
-                                        completion(true, nil)
-                                    } else {
-                                        DiagLog.add("[cold-start] Coord confirmation timed out, callback completion(false)")
-                                        completion(false, "Go proxy ready but coord confirmation timed out, please retry")
-                                    }
-                                }
+                        DiagLog.add("[cold-start] VPN connected, starting Go proxy readiness + coord confirmation")
+                        probeAndConfirm(expectedLat: expectedLat, expectedLon: expectedLon) { ok, reason in
+                            if ok {
+                                DiagLog.add("[cold-start] Coords confirmed, callback completion(true)")
+                                completion(true, nil)
                             } else {
-                                DiagLog.add("[cold-start] Go TCP readiness probe timed out, callback completion(false)")
-                                completion(false, "Go proxy readiness timed out, please retry")
+                                DiagLog.add("[cold-start] confirmation failed: \(reason ?? "unknown")")
+                                completion(false, reason ?? "coord confirmation failed")
                             }
                         }
                     } else {
@@ -1073,7 +1349,7 @@ struct MapHomeView: View {
     /// 阶段0:stopVPNTunnel → 等 .disconnected;阶段1:startVPNTunnel → 等 .connected。
     /// 8 秒超时兜底,RestartState.finished token 防止超时与成功回调冲突。
     /// 整个过程藏在 setAsLocation 已设的 pending 幕布后,成功才弹"重启定位服务"教学。
-    private func restartVPNForNewCoordinates(expectedLat: Double, expectedLon: Double) {
+    private func restartVPNForNewCoordinates(expectedLat: Double, expectedLon: Double, completion: ((Bool, String?) -> Void)? = nil) {
         DiagLog.add("[hot-restart] Entering restartVPNForNewCoordinates")
         guard let manager = ContentView.vpnManager else {
             DiagLog.add("[hot-restart] Failed: vpnManager is nil")
@@ -1091,34 +1367,24 @@ struct MapHomeView: View {
                 NotificationCenter.default.removeObserver(observer)
             }
             if ok {
-                DiagLog.add("[hot-restart] VPN reconnected, starting Go proxy readiness probe (timeout 10s)")
-                probeGoProxyReady(timeout: 10) { ready in
-                    if ready {
-                        DiagLog.add("[hot-restart] Go TCP ready, starting coord confirmation (timeout 15s)")
-                        confirmCoordsReady(expectedLat: expectedLat, expectedLon: expectedLon, timeout: 15) { matched in
-                            if matched {
-                                DiagLog.add("[hot-restart] Coords confirmed, showing restart Location Services tutorial in 0.3s")
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    showRestartLocationGuide = true
-                                    DiagLog.add("[hot-restart] Restart Location Services tutorial shown")
-                                    isSpoofing = false
-                                }
-                            } else {
-                                DiagLog.add("[hot-restart] Coord confirmation timed out, setting failed")
-                                spoofingState = .failed(reason: "Coordinate confirmation timed out. Please retry.")
-                                isSpoofing = false
-                            }
+                DiagLog.add("[hot-restart] VPN reconnected, starting Go proxy readiness + coord confirmation")
+                probeAndConfirm(expectedLat: expectedLat, expectedLon: expectedLon) { ok, reason in
+                    if ok {
+                        DiagLog.add("[hot-restart] Coords confirmed, showing restart Location Services tutorial in 0.3s")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            showRestartLocationGuide = true
+                            DiagLog.add("[hot-restart] Restart Location Services tutorial shown")
+                            isSpoofing = false
                         }
+                        completion?(true, nil)
                     } else {
-                        DiagLog.add("[hot-restart] Go TCP readiness probe timed out, setting failed")
-                        spoofingState = .failed(reason: "Go proxy readiness timed out. Please retry.")
-                        isSpoofing = false
+                        DiagLog.add("[hot-restart] confirmation failed: \(reason ?? "unknown")")
+                        completion?(false, reason ?? "coord confirmation failed")
                     }
                 }
             } else {
                 DiagLog.add("[hot-restart] finish failed:\(errMsg ?? "VPN reconnect failed")")
-                spoofingState = .failed(reason: errMsg ?? "VPN reconnect failed")
-                isSpoofing = false
+                completion?(false, errMsg ?? "VPN reconnect failed")
             }
         }
 
@@ -1174,6 +1440,27 @@ struct MapHomeView: View {
 
     private func disableSpoofing() {
         let oldName = currentLocationName
+
+        // سجل الجلسات: الإيقاف بأمر المستخدم
+        SpoofSessionLog.shared.end(reason: "Disabled by user")
+        // Geo-fence: أوقف مراقبة الابتعاد
+        GeoFenceMonitor.shared.stop()
+        // Proxy health: أوقف مراقبة الصحة
+        ProxyHealthMonitor.shared.stop()
+        // Widget state: صفّر الحالة النشطة واحفظ آخر موقع لبدء من الويدجت
+        if let shared = UserDefaults(suiteName: "group.dev.duti.location-spoofer") {
+            shared.set(false, forKey: "widget_spoofing_active")
+            shared.removeObject(forKey: "widget_spoofing_name")
+            if let last = spoofedDisplayCoord {
+                shared.set(oldName, forKey: "widget_last_name")
+                shared.set(last.latitude, forKey: "widget_last_lat")
+                shared.set(last.longitude, forKey: "widget_last_lon")
+            }
+        }
+        // Live Activity: أنهِ عرض الجلسة
+        LiveActivityManager.shared.endActivity()
+        // Auto-reconnect: أوقف مراقبة الشبكة
+        reconnectMonitor.stop()
 
         // 进入 pending(关闭中)
         spoofingState = .pending(name: oldName, isClosing: true)
@@ -1256,10 +1543,70 @@ struct MapHomeView: View {
         saveSavedLocations()
     }
 
+    /// Auto-reconnect: عند تغيّر الشبكة أثناء جلسة نشطة — إن كان النفق قد سقط
+    /// أعيد تشغيله بالإحداثيات الأخيرة (ما زالت في App Group) ثم يُعاد فحص التحقق عبر TCP.
+    private func handleNetworkChange(_ path: NWPath) {
+        guard NetworkReconnectMonitor.isAutoReconnectEnabled else { return }
+        guard case .on = spoofingState else {
+            DiagLog.add("[reconnect] network change ignored (spoofing not active)")
+            return
+        }
+        guard path.status == .satisfied else {
+            DiagLog.add("[reconnect] network change ignored (no network yet)")
+            return
+        }
+        guard vpnStatus != .connected else {
+            DiagLog.add("[reconnect] network changed but tunnel still connected — nothing to do")
+            return
+        }
+        guard let coord = LocationConfiguration.shared.currentCoordinates else {
+            DiagLog.add("[reconnect] tunnel dropped but no stored coordinates")
+            return
+        }
+        guard !isSpoofing else {
+            DiagLog.add("[reconnect] another activation flow already running")
+            return
+        }
+        DiagLog.add("[reconnect] tunnel dropped after network change — reconnecting with last coordinates")
+        restartVPNWithRetry(expectedLat: coord.latitude, expectedLon: coord.longitude)
+    }
+
     private func refreshVPNStatus() {
         if let manager = ContentView.vpnManager {
             vpnStatus = manager.connection.status
             vpnConnected = (vpnStatus == .connected)
+        }
+    }
+
+    /// أمر الويدجت: بدء/إيقاف التزييف. يُكتب من AppIntent الويدجت في App Group ويُنفذ عند فتح التطبيق.
+    private func handleWidgetCommand() {
+        guard let shared = UserDefaults(suiteName: "group.dev.duti.location-spoofer"),
+              let command = shared.string(forKey: "widget_command") else { return }
+        shared.removeObject(forKey: "widget_command")
+        DiagLog.add("[widget] command received: \(command)")
+        switch command {
+        case "stop":
+            if case .on = spoofingState {
+                disableSpoofing()
+            } else {
+                DiagLog.add("[widget] stop ignored (spoofing not active)")
+            }
+        case "start":
+            guard case .off = spoofingState else {
+                DiagLog.add("[widget] start ignored (state \(spoofingState.primaryText))")
+                return
+            }
+            guard let lastName = shared.string(forKey: "widget_last_name"),
+                  let lastLat = shared.object(forKey: "widget_last_lat") as? Double,
+                  let lastLon = shared.object(forKey: "widget_last_lon") as? Double else {
+                DiagLog.add("[widget] start ignored (no last used location)")
+                return
+            }
+            selectedLocationName = lastName
+            selectedCoordinate = CLLocationCoordinate2D(latitude: lastLat, longitude: lastLon)
+            setAsLocation()
+        default:
+            DiagLog.add("[widget] unknown command: \(command)")
         }
     }
 }

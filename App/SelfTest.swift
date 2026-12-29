@@ -11,6 +11,7 @@ enum SelfTest {
         testCoordinateRoundTrip()
         testInfoPlist()
         testVPNAndIPC()
+        testGoTCPCoords()
         testProxySettings()
         DiagLog.add("[SelfTest] ===== end =====")
     }
@@ -92,6 +93,37 @@ enum SelfTest {
                 pass("tunnel IPC getCoords", false, error.localizedDescription)
             }
         }
+    }
+
+    /// فحص نقطة /coords عبر TCP مباشر (127.0.0.1:8888) — لا يعتمد على IPC إطلاقًا،
+    /// فيكشف مباشرة إن كان النفق يستلم الإحداثيات من App Group أم لا.
+    private static func testGoTCPCoords() {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:8888/coords")!)
+        request.timeoutInterval = 3
+        var replied = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+            if !replied {
+                replied = true
+                pass("go proxy TCP /coords", false, "timeout (VPN must be connected)")
+            }
+        }
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            DispatchQueue.main.async {
+                if replied { return }
+                replied = true
+                guard error == nil, let data = data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let enabled = obj["enabled"] as? Bool else {
+                    pass("go proxy TCP /coords", false, error?.localizedDescription ?? "unreachable — connect the VPN first")
+                    return
+                }
+                let lat = obj["lat"] as? Double ?? 0
+                let lon = obj["lon"] as? Double ?? 0
+                pass("go proxy TCP /coords", enabled,
+                     enabled ? "spoofing enabled lat=\(String(format: "%.5f", lat)) lon=\(String(format: "%.5f", lon))"
+                             : "reachable but spoofing DISABLED — tunnel cannot read the shared coordinates (check the App Group entitlement)")
+            }
+        }.resume()
     }
 
     private static func testProxySettings() {
