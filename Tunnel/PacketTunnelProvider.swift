@@ -37,7 +37,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             os_log("No coordinates configured - running in transparent mode", log: OSLog.default, type: .info)
         }
 
-        guard let proxy = goLocationSpoofer, proxy.startProxy(lat: lat, lon: lon) else {
+        // 上游代理(沙特)直接传给 Go,由 goproxy 注入(不能用环境变量,见 GoLocationSpoofer)。
+        let upstream = configuration.upstreamProxy
+
+        guard let proxy = goLocationSpoofer,
+              proxy.startProxy(lat: lat, lon: lon, upstream: upstream) else {
             let error = TunnelError.proxyServerFailed
             os_log("Failed to start Go location spoofing proxy", log: OSLog.default, type: .error)
             completionHandler(error)
@@ -94,17 +98,31 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             addresses: [settings.tunnelRemoteAddress],
             subnetMasks: ["255.255.255.255"]
         )
-        ipv4Settings.includedRoutes = [NEIPv4Route.default()]
         ipv4Settings.excludedRoutes = [
             NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
             NEIPv4Route(destinationAddress: "10.0.0.0", subnetMask: "255.0.0.0"),
             NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
         ]
+
+        if configuration.proxyScope == .appleOnly {
+            // 隐身模式(默认):只让 Apple 定位域名走本地代理,其他流量(包括 آمـر)走物理网络;
+            // 不设默认路由、不设隧道 DNS,避免其他 App 流量被黑洞,也尽量不让系统显示代理。
+            proxySettings.matchDomains = [
+                "gs-loc.apple.com",
+                "gs-loc-cn.apple.com",
+                "gsp-ssl.ls.apple.com",
+                "rendoor.cert",
+                "mitm.it",
+                "www.mitm.it",
+            ]
+            ipv4Settings.includedRoutes = []
+        } else {
+            // 旧行为:全设备 HTTP(S) 走本地代理;配合"沙特上游代理"时服务端看到的来源 IP 才是沙特。
+            ipv4Settings.includedRoutes = [NEIPv4Route.default()]
+            settings.dnsSettings = NEDNSSettings(servers: ["1.1.1.1", "8.8.8.8"])
+        }
+
         settings.ipv4Settings = ipv4Settings
-
-        let dnsSettings = NEDNSSettings(servers: ["223.5.5.5", "114.114.114.114"])
-        settings.dnsSettings = dnsSettings
-
         settings.mtu = 1500
 
         return settings

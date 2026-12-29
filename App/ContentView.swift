@@ -4,6 +4,7 @@ import os.log
 
 struct ContentView: View {
     @State private var firstSetupCompleted: Bool = UserDefaults.standard.bool(forKey: "firstSetupCompleted")
+    @State private var settingsObserver: NSObjectProtocol?
 
     var body: some View {
         Group {
@@ -16,13 +17,26 @@ struct ContentView: View {
         .onAppear {
             loadVPNManagerIfExists()
             // 监听 firstSetupCompleted 变化(FirstSetupView 完成 setup 后会写 UserDefaults)
-            NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
-                let newValue = UserDefaults.standard.bool(forKey: "firstSetupCompleted")
-                if newValue != firstSetupCompleted {
-                    firstSetupCompleted = newValue
+            // 注意:View 是 struct,不能用 [weak self];@State 属性通过存储引用在闭包内直接读写。
+            if settingsObserver == nil {
+                settingsObserver = NotificationCenter.default.addObserver(
+                    forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+                ) { _ in
+                    let newValue = UserDefaults.standard.bool(forKey: "firstSetupCompleted")
+                    if firstSetupCompleted != newValue {
+                        firstSetupCompleted = newValue
+                    }
                 }
             }
         }
+        .onDisappear {
+            // 防止重复注册观察者累积(iOS 会在视图进出时多次触发 onAppear)
+            if let observer = settingsObserver {
+                NotificationCenter.default.removeObserver(observer)
+                settingsObserver = nil
+            }
+        }
+        .modifier(AppLocaleModifier())
     }
 
     /// 进 App 时只加载已存在的 VPN 配置,不创建、不弹权限。

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import NetworkExtension
 
 /// 首次配置的 3 步(对外仍是 3 步,证书内部拆成"下载"和"安装"两屏)
@@ -38,6 +39,7 @@ struct FirstSetupView: View {
     @State private var isProcessing: Bool = false
     @State private var showInstallConfirm: Bool = false
     @State private var showTrustConfirm: Bool = false
+    @State private var profileURL: URL? = nil
 
     /// 配置完成回调,由 ContentView 监听 firstSetupCompleted 变化即可,这里不必显式传
 
@@ -57,22 +59,55 @@ struct FirstSetupView: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: currentStep)
-        .alert("Error", isPresented: .constant(errorMessage != nil), presenting: errorMessage) { _ in
+        .onAppear {
+            // تجهيز ملف التعريف مسبقًا: الشهادة المضمّنة تُكتب إلى App Group
+            // (كي يستخدمها النفق) ويُبنى ملف .mobileconfig للمشاركة.
+            profileURL = CertificateInstaller.prepareProfile()
+        }
+        .alert(
+            "Error",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            ),
+            presenting: errorMessage
+        ) { _ in
             Button("OK") { errorMessage = nil }
         } message: { msg in
             Text(msg)
         }
         .alert("Confirm Profile Installed", isPresented: $showInstallConfirm) {
             Button("I've Installed It") { currentStep = .trust }
-            Button("Install", role: .cancel) { }
+            Button("Open Settings", role: .cancel) {
+                openSystemSettings(path: "General&path=VPNAndDeviceManagement")
+            }
         } message: {
-            Text("Please confirm you have installed the profile in Settings > General > VPN & Device Management. If not, go to Settings to complete the installation first, then come back and confirm.")
+            Text("If you already saved the profile to Files, finish installing it in Settings > General > VPN & Device Management. The Open Settings button takes you straight there — tap the downloaded profile and confirm Install.")
         }
         .alert("Confirm Certificate Trusted", isPresented: $showTrustConfirm) {
             Button("I've Trusted It") { confirmTrust() }
-            Button("Settings", role: .cancel) { }
+            Button("Open Settings", role: .cancel) {
+                openSystemSettings(path: "General&path=About")
+            }
         } message: {
-            Text("Please confirm you have enabled the switch for Location Spoofer CA in Settings > General > About > Certificate Trust Settings. If not, go to Settings to complete it, then come back and confirm.")
+            Text("Please enable the switch for Location Spoofer CA in Settings > General > About > Certificate Trust Settings. The Open Settings button takes you to About — scroll down to Certificate Trust Settings, enable it, then come back and confirm.")
+        }
+    }
+
+    /// يفتح تطبيق الإعدادات: يحاول رابطًا عميقًا لصفحة محددة، وإلا فبإعدادات التطبيق.
+    /// يستخدم صيغة completionHandler لأن صيغة open(:) المتزامنة أصبحت async في SDK الجديد.
+    private func openSystemSettings(path: String?) {
+        let fallback: (Bool) -> Void = { ok in
+            if !ok, let settings = URL(string: UIApplication.openSettingsURLString) {
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(settings, options: [:], completionHandler: nil)
+                }
+            }
+        }
+        if let path = path, let url = URL(string: "App-Prefs:\(path)") {
+            UIApplication.shared.open(url, options: [:], completionHandler: fallback)
+        } else if let settings = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(settings, options: [:], completionHandler: nil)
         }
     }
 
@@ -118,26 +153,29 @@ struct FirstSetupView: View {
     // MARK: - 进度页(共用 vpn / cert / trust 三个步骤)
 
     private var progressView: some View {
-        VStack(spacing: 32) {
-            Spacer().frame(height: 40)
+        ScrollView {
+            VStack(spacing: 32) {
+                Spacer().frame(height: 40)
 
-            // 进度条:1/3 → 2/3 → 3/3
-            progressIndicator
+                // 进度条:1/3 → 2/3 → 3/3
+                progressIndicator
 
-            // 当前步骤标题
-            Text(currentStep.title)
-                .font(.title).fontWeight(.bold)
+                // 当前步骤标题
+                Text(currentStep.title)
+                    .font(.title).fontWeight(.bold)
 
-            // 步骤说明
-            stepInstruction
-                .padding(.horizontal, 32)
+                // 步骤说明
+                stepInstruction
+                    .padding(.horizontal, 32)
 
-            Spacer()
+                Spacer(minLength: 24)
 
-            // 操作按钮
-            stepActionButton
-                .padding(.horizontal, 32)
-                .padding(.bottom, 32)
+                // 操作按钮
+                stepActionButton
+                    .padding(.horizontal, 32)
+                    .padding(.bottom, 32)
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -176,17 +214,28 @@ struct FirstSetupView: View {
             }
         case .cert:
             VStack(spacing: 12) {
-                Text("Tap the button below and Safari will prompt you to install the certificate.")
+                Text("Two ways to get the profile: tap the Share button below and choose \"Save to Files\", or open the Files app → On My iPhone → Location Spoofer → tap LocationSpoofer-CA.mobileconfig. Then tap it and confirm Install. No VPN needed — the certificate ships inside the app.")
                     .font(.body)
                     .multilineTextAlignment(.center)
-                Text("Follow the system prompts to download the certificate.")
-                    .font(.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                Text("If Safari says the certificate already exists, or it goes straight to the Trust Settings screen, the certificate is already installed. Close Safari and continue to the next step.")
+                Text("After installing, continue to the next step.")
                     .font(.body)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
+                if let url = profileURL {
+                    ShareLink(item: url) {
+                        Label("Share Certificate Profile", systemImage: "square.and.arrow.up")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(10)
+                            .background(Color.blue.opacity(0.12))
+                            .foregroundColor(.blue)
+                            .cornerRadius(10)
+                    }
+                } else {
+                    Text("Profile could not be generated — force-quit the app and reopen it. If it keeps failing, send the Flow Logs to support.")
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
             }
         case .install:
             VStack(alignment: .leading, spacing: 14) {
@@ -234,16 +283,15 @@ struct FirstSetupView: View {
             }
             .disabled(isProcessing)
         case .cert:
-            Button(action: { triggerCertInstall() }) {
-                Text(isProcessing ? "Opening..." : "Install Certificate")
+            Button(action: { showInstallConfirm = true }) {
+                Text("I've Downloaded It, Next")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(isProcessing ? Color.gray : Color.blue)
+                    .background(Color.blue)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
-            .disabled(isProcessing)
         case .install:
             Button(action: { showInstallConfirm = true }) {
                 Text("I've Installed It, Next")
@@ -340,20 +388,8 @@ struct FirstSetupView: View {
     }
 
     private func triggerCertInstall() {
-        isProcessing = true
-
-        CertificateInstaller.installCertificate { success, errMsg in
-            DispatchQueue.main.async {
-                isProcessing = false
-                if success {
-                    // Safari 已唤起,等用户从 Safari 回来后,先到"安装描述文件"步骤
-                    UserDefaults.standard.set(true, forKey: "certDownloaded")
-                    currentStep = .install
-                } else {
-                    errorMessage = errMsg ?? "Failed to launch certificate installation"
-                }
-            }
-        }
+        // شهادة جديدة: مضمّنة في التطبيق، ولا تحتاج VPN أو Safari.
+        // تعليمات المشاركة ظاهرة في stepInstruction عند .cert.
     }
 
     private func confirmTrust() {

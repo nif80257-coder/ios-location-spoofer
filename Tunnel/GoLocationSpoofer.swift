@@ -5,6 +5,7 @@
 //  Swift wrapper for Go location spoofing library
 //
 
+import Darwin
 import Foundation
 import os.log
 
@@ -83,7 +84,10 @@ class GoLocationSpoofer {
         return nil
     }
 
-    func startProxy(lat: Double?, lon: Double?) -> Bool {
+    /// 启动 Go 代理。upstream 为沙特上游 HTTP 代理(host:port 或 http://user:pass@host:port),
+    /// 由 Go 侧 setupUpstream 直接注入 goproxy(带 Basic 认证)——不能用环境变量,
+    /// 因为 Go 的 os.Getenv 在 iOS 上只读进程启动时的环境快照。空字符串 = 直连。
+    func startProxy(lat: Double?, lon: Double?, upstream: String?) -> Bool {
         let certificates: (cert: String, key: String)
 
         if let stored = getStoredCertificates() {
@@ -94,15 +98,20 @@ class GoLocationSpoofer {
             return false
         }
 
+        let trimmedUpstream = (upstream ?? "").trimmingCharacters(in: .whitespaces)
+
         let handle = certificates.cert.withCString { certPtr in
             certificates.key.withCString { keyPtr in
-                golocationspoofer_startproxy(
-                    UnsafeMutablePointer<CChar>(mutating: certPtr),
-                    UnsafeMutablePointer<CChar>(mutating: keyPtr),
-                    lat ?? 0.0,
-                    lon ?? 0.0,
-                    (lat != nil && lon != nil) ? 1 : 0
-                )
+                trimmedUpstream.withCString { upstreamPtr in
+                    golocationspoofer_startproxy(
+                        UnsafeMutablePointer<CChar>(mutating: certPtr),
+                        UnsafeMutablePointer<CChar>(mutating: keyPtr),
+                        lat ?? 0.0,
+                        lon ?? 0.0,
+                        (lat != nil && lon != nil) ? 1 : 0,
+                        UnsafeMutablePointer<CChar>(mutating: upstreamPtr)
+                    )
+                }
             }
         }
 

@@ -1,0 +1,89 @@
+name: Build unsigned IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "*/20 * * * *"
+
+concurrency:
+  group: ipa-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    timeout-minutes: 45
+    # نظام واحد فقط: نقص سعة runners عند GitHub كان يُلغي بناء المصفوفة الثنائية
+    # (نظامان = ضعف الطلب) — نظام واحد يضاعف فرصة الحصول على runner.
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: GoSpoofer/go.sum
+      - name: Build GoSpoofer
+        working-directory: GoSpoofer
+        run: bash make.sh
+      - name: Go tests
+        working-directory: GoSpoofer
+        run: go test ./...
+      - name: Generate Xcode project
+        run: |
+          cd /tmp
+          curl -sSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+            || { echo "::error::curl download failed"; exit 1; }
+          unzip -qo xcodegen.zip \
+            || { echo "::error::unzip failed — first bytes:"; head -c 300 xcodegen.zip; exit 1; }
+          sudo mkdir -p /usr/local/bin
+          sudo mv xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          cd "$GITHUB_WORKSPACE"
+          xcodegen generate || { echo "::error::xcodegen generate failed"; exit 1; }
+      - name: Build app (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild -project location-spoofer.xcodeproj \
+            -scheme location-spoofer \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            SYMROOT="$PWD/build/Products" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+      - name: Package IPA
+        run: |
+          APP=$(find build -path "*Release-iphoneos/*.app" -type d | grep -v appex | head -1)
+          test -n "$APP" || { echo "no .app found"; exit 1; }
+          mkdir Payload && cp -R "$APP" Payload/
+          zip -qry location-spoofer-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: location-spoofer-ipa
+          path: location-spoofer-unsigned.ipa
+      - name: Upload IPA to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view unsigned-ipa >/dev/null 2>&1; then
+            gh release upload unsigned-ipa location-spoofer-unsigned.ipa --clobber
+          else
+            gh release create unsigned-ipa location-spoofer-unsigned.ipa \
+              --title "Unsigned IPA build" \
+              --notes "Build $GITHUB_RUN_NUMBER — unsigned IPA. Install with a paid Apple Developer account (Xcode/Sideloadly/AltStore). PacketTunnel needs a paid account."
+          fi
+      - name: Failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -s build.log ]; then
+            # paste.rs often rejects large logs — upload the FULL build log
+            # as a public release asset instead (downloadable without sign-in).
+            LOG="build-log-${{ github.run_id }}.log"
+            cp build.log "$LOG"
+            gh release view unsigned-ipa >/dev/null 2>&1 \
+              && gh release upload unsigned-ipa "$LOG" --clobber \
+              || gh release create unsigned-ipa "$LOG" --title "Unsigned IPA build" --notes "diagnostics run ${{ github.run_id }}"
+            echo "::error title=Build log::release asset $LOG"
+          fi
+          # retry trigger 2
