@@ -141,6 +141,7 @@ struct MapHomeView: View {
     @State private var showSettings = false
     @State private var showHistory = false
     @State private var showProfilesEditor = false
+    @State private var showGuidedTour = !GuidedTour.hasSeenTour
     @State private var spoofProfiles: [SpoofProfile] = SpoofProfileStore.load()
     @StateObject private var reconnectMonitor = NetworkReconnectMonitor()
     @State private var spoofingState: SpoofingState = .off
@@ -244,6 +245,9 @@ struct MapHomeView: View {
         }
         .sheet(isPresented: $showHistory) {
             SessionHistoryView()
+        }
+        .fullScreenCover(isPresented: $showGuidedTour) {
+            GuidedTourView()
         }
         .sheet(isPresented: $showProfilesEditor) {
             SpoofProfilesEditorView(

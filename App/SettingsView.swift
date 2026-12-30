@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var wizardResult = ""
     @State private var wizardSaved = false
     @State private var pdfURL: URL? = nil
+    @State private var showTour = false
     @ObservedObject private var diagLog = DiagLog.shared
     @ObservedObject private var pool = ProxyPool.shared
 
@@ -35,6 +36,19 @@ struct SettingsView: View {
                         Spacer()
                         Text(appVersion)
                             .foregroundColor(.secondary)
+                    }
+                }
+
+                // مركز المساعدة + إعادة الجولة الإرشادية
+                Section("Help") {
+                    NavigationLink {
+                        HelpCenterView()
+                    } label: {
+                        Label("Help Center", systemImage: "questionmark.circle")
+                    }
+                    Button(action: { showTour = true }) {
+                        Label("Replay guided tour", systemImage: "play.circle")
+                            .foregroundColor(.blue)
                     }
                 }
 
@@ -310,6 +324,9 @@ struct SettingsView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .fullScreenCover(isPresented: $showTour) {
+                GuidedTourView()
             }
             .onAppear {
                 // تحديث تلقائي عند الفتح لو الـ VPN متصل
