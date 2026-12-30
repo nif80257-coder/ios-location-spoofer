@@ -331,3 +331,16 @@
 "Scheduled spoofing ending" = "إيقاف تزييف مجدول";
 "Starting '%@' — tap to open the app and apply it." = "بدء «%@» — انقر لفتح التطبيق وتطبيقه.";
 "Stopping '%@' — tap to open the app and disable spoofing." = "إيقاف «%@» — انقر لفتح التطبيق وتعطيل التزييف.";
+
+/* Backup favorites and profiles */
+"Backup" = "النسخ الاحتياطي";
+"Export backup" = "تصدير نسخة احتياطية";
+"Import backup" = "استيراد نسخة احتياطية";
+"Share backup file" = "مشاركة ملف النسخة";
+"Backup imported" = "تم استيراد النسخة";
+"Import failed" = "فشل الاستيراد";
+"One JSON file carries favorites, recent locations and profiles. Import merges: matching favorites stay, matching profiles are overwritten by the imported ones." = "ملف JSON واحد يحمل المفضلة والمواقع الأخيرة والملفات التعريفية. الاستيراد يدمج: المفضلة المطابقة تبقى، والملفات المطابقة تستبدل بالمستوردة.";
+"The file is not a valid backup — its JSON could not be read." = "الملف ليس نسخة احتياطية صالحة — تعذر قراءة JSON.";
+"Nothing to import — the backup is empty." = "لا شيء للاستيراد — النسخة فارغة.";
+"The backup file could not be written. Try again, or send the diagnostics." = "تعذرت كتابة ملف النسخة. أعد المحاولة، أو أرسل التشخيص.";
+"Backup imported: %1$d favorites and %2$d recents added, %3$d profiles added, %4$d profiles updated." = "تم الاستيراد: أُضيفت %1$d مفضلة و%2$d مواقع حديثة، أُضيفت %3$d ملفات وتحدّثت %4$d.";

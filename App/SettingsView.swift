@@ -1,5 +1,6 @@
 import SwiftUI
 import NetworkExtension
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +18,10 @@ struct SettingsView: View {
     @State private var wizardSaved = false
     @State private var pdfURL: URL? = nil
     @State private var showTour = false
+    @State private var backupURL: URL? = nil
+    @State private var showBackupImporter = false
+    @State private var backupResult: String? = nil
+    @State private var backupError: String? = nil
     @ObservedObject private var diagLog = DiagLog.shared
     @ObservedObject private var pool = ProxyPool.shared
 
@@ -54,6 +59,36 @@ struct SettingsView: View {
 
                 // الجدولة: بدء/إيقاف تلقائي بوقت محدد على أساس ملفات التعريف
                 SpoofSchedulesSection()
+
+                // النسخ الاحتياطي: تصدير/استيراد المفضلة والأخيرة والملفات التعريفية في ملف واحد
+                Section(header: Text("Backup"),
+                        footer: Text("One JSON file carries favorites, recent locations and profiles. Import merges: matching favorites stay, matching profiles are overwritten by the imported ones.")) {
+                    if let backupURL {
+                        ShareLink(item: backupURL) {
+                            Label("Share backup file", systemImage: "square.and.arrow.up")
+                                .foregroundColor(.green)
+                        }
+                    } else {
+                        Button(action: {
+                            backupURL = BackupTransfer.exportFile()
+                            if backupURL == nil {
+                                backupError = L10nTr("The backup file could not be written. Try again, or send the diagnostics.")
+                            }
+                        }) {
+                            Label("Export backup", systemImage: "arrow.up.doc")
+                                .foregroundColor(.accentColor)
+                        }
+                    }
+                    Button(action: { showBackupImporter = true }) {
+                        Label("Import backup", systemImage: "arrow.down.doc")
+                            .foregroundColor(.accentColor)
+                    }
+                    if let backupResult {
+                        Text(backupResult)
+                            .font(.caption)
+                            .foregroundColor(.green)
+                    }
+                }
 
                 // Geo-fence alert: فحص هادئ للموقع الحقيقي كل 10 دقائق بينما التزييف نشط
                 Section(header: Text("Alerts"),
@@ -330,6 +365,35 @@ struct SettingsView: View {
             }
             .fullScreenCover(isPresented: $showTour) {
                 GuidedTourView()
+            }
+            .fileImporter(
+                isPresented: $showBackupImporter,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    do {
+                        backupResult = try BackupTransfer.importMerge(from: url)
+                    } catch {
+                        backupError = error.localizedDescription
+                    }
+                case .failure(let error):
+                    backupError = error.localizedDescription
+                }
+            }
+            .alert("Backup imported", isPresented: Binding(
+                get: { backupResult != nil },
+                set: { if !$0 { backupResult = nil } }
+            )) { } message: {
+                Text(backupResult ?? "")
+            }
+            .alert("Import failed", isPresented: Binding(
+                get: { backupError != nil },
+                set: { if !$0 { backupError = nil; backupURL = nil } }
+            )) { } message: {
+                Text(backupError ?? "")
             }
             .onAppear {
                 // تحديث تلقائي عند الفتح لو الـ VPN متصل
