@@ -38,6 +38,7 @@ class LocationConfiguration {
         static let routeLat2 = "movement_route_lat2"
         static let routeLon2 = "movement_route_lon2"
         static let routeSpeedKmh = "movement_route_speed_kmh"
+        static let routeWaypoints = "movement_route_waypoints"
     }
 
     private init() {
@@ -115,6 +116,22 @@ class LocationConfiguration {
               lat1 != 0 || lon1 != 0, lat2 != 0 || lon2 != 0 else { return nil }
         let speed = userDefaults.double(forKey: Keys.routeSpeedKmh)
         return (lat1, lon1, lat2, lon2, speed > 0 ? speed : 60)
+    }
+
+    /// نقاط مسار الطريق (خط Apple Maps) بصيغة "lat,lon;lat,lon;…" من App Group؛
+    /// nil = مسار مستقيم فقط بين A/B. يكتبها مخطط المسار في التطبيق.
+    var routeWaypoints: [CLLocationCoordinate2D]? {
+        let raw = userDefaults.string(forKey: Keys.routeWaypoints) ?? ""
+        guard !raw.isEmpty else { return nil }
+        var points: [CLLocationCoordinate2D] = []
+        for pair in raw.split(separator: ";") {
+            let parts = pair.split(separator: ",")
+            guard parts.count == 2,
+                  let lat = Double(parts[0]),
+                  let lon = Double(parts[1]) else { continue }
+            points.append(CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        }
+        return points.count >= 2 ? points : nil
     }
 
     func synchronize() {

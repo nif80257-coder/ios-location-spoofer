@@ -141,6 +141,7 @@ struct MapHomeView: View {
     @State private var showSettings = false
     @State private var showHistory = false
     @State private var showProfilesEditor = false
+    @State private var showRoutePlanner = false
     @State private var showGuidedTour = !GuidedTour.hasSeenTour
     @State private var spoofProfiles: [SpoofProfile] = SpoofProfileStore.load()
     @StateObject private var reconnectMonitor = NetworkReconnectMonitor()
@@ -253,6 +254,15 @@ struct MapHomeView: View {
         }
         .sheet(isPresented: $showHistory) {
             SessionHistoryView()
+        }
+        .sheet(isPresented: $showRoutePlanner) {
+            RoutePlannerView(
+                onApplyLocation: { name, coordinate in
+                    startSpoofingAt(name: name, coordinate: coordinate)
+                },
+                onStop: { disableSpoofing() }
+            )
+            .presentationDetents([.large])
         }
         .fullScreenCover(isPresented: $showGuidedTour) {
             GuidedTourView()
@@ -482,6 +492,21 @@ struct MapHomeView: View {
                         .background(Color.purple.opacity(0.10))
                         .foregroundColor(.purple)
                         .cornerRadius(10)
+                }
+                // مخطط المسار: بجانب زر الملفات التعريفية
+                Button(action: { showRoutePlanner = true }) {
+                    VStack(spacing: 2) {
+                        Image(systemName: "map")
+                            .font(.caption)
+                        Text("Route planner")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.accentColor.opacity(0.10))
+                    .foregroundColor(.accentColor)
+                    .cornerRadius(10)
                 }
             }
             .padding(.horizontal, 12)
@@ -1764,6 +1789,13 @@ struct MapHomeView: View {
         default:
             DiagLog.add("[schedule] unknown command: \(action)")
         }
+    }
+
+    /// بدء جلسة تزييف من مخطط المسار: نفس مسار ورقة الموقع (تحميل النقطة ثم setAsLocation).
+    private func startSpoofingAt(name: String, coordinate: CLLocationCoordinate2D) {
+        selectedLocationName = name
+        selectedCoordinate = coordinate
+        setAsLocation()
     }
 
     private func refreshVPNStatus() {

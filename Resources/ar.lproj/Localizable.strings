@@ -344,3 +344,28 @@
 "Nothing to import — the backup is empty." = "لا شيء للاستيراد — النسخة فارغة.";
 "The backup file could not be written. Try again, or send the diagnostics." = "تعذرت كتابة ملف النسخة. أعد المحاولة، أو أرسل التشخيص.";
 "Backup imported: %1$d favorites and %2$d recents added, %3$d profiles added, %4$d profiles updated." = "تم الاستيراد: أُضيفت %1$d مفضلة و%2$d مواقع حديثة، أُضيفت %3$d ملفات وتحدّثت %4$d.";
+
+/* Route planner */
+"Route planner" = "مخطط المسار";
+"Point A" = "النقطة A";
+"Point B" = "النقطة B";
+"Speed" = "السرعة";
+"Movement behavior" = "سلوك الحركة";
+"Straight line" = "خط مستقيم";
+"Apple Maps route" = "مسار Apple Maps";
+"Start route playback" = "بدء تشغيل المسار";
+"Stop route playback" = "إيقاف تشغيل المسار";
+"Geocoding the road path…" = "جارٍ تحديد مسار الطريق…";
+"Could not geocode a road path between the two points — the straight line will be used instead." = "تعذر تحديد مسار طريق بين النقطتين — سيُستخدم الخط المستقيم بدلًا منه.";
+"Estimated travel time" = "زمن التنقل التقديري";
+"Set point A and point B on the map to estimate travel time." = "حدد النقطتين A وB على الخريطة لتقدير زمن التنقل.";
+"%d min" = "%d دقيقة";
+"%d m" = "%d م";
+"%.1f km" = "%.1f كم";
+"Pick from favorites" = "اختيار من المفضلة";
+"Use map tap" = "بالنقر على الخريطة";
+"Not set" = "غير محددة";
+"Route error" = "خطأ في المسار";
+"Route playback running" = "تشغيل المسار جارٍ";
+"Distance covered" = "المسافة المقطوعة";
+"Segment" = "القطعة";

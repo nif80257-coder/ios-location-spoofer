@@ -86,34 +86,74 @@ final class MovementSimulator {
                 case 3:
                     if let route = LocationConfiguration.shared.routePlayback {
                         routeElapsed += 5.0
-                        let distance = Self.haversineMeters(route.lat1, route.lon1, route.lat2, route.lon2)
-                        guard distance > 1 else {
-                            os_log("Route playback: zero-length route — using walking loop instead", log: OSLog.default, type: .info)
-                            warnedNoRoute = true
-                            walkAngle += (1.4 * 5.0) / 50.0
-                            current = Self.offset(base, meters: (dx: cos(walkAngle) * 50.0, dy: sin(walkAngle) * 50.0))
-                            if spoofer.isRunning() {
-                                _ = spoofer.setCoords(lat: current.latitude, lon: current.longitude, enabled: true)
-                            }
-                            try? await Task.sleep(nanoseconds: 5_000_000_000)
-                            continue
-                        }
                         let speedMps = route.speedKmh / 3.6
-                        let fullLegs = distance * 2
-                        var p = (routeElapsed * speedMps).truncatingRemainder(dividingBy: fullLegs)
-                        let backward = p > distance
-                        if backward { p = fullLegs - p }
-                        if backward && !routeDirectionBackward {
-                            os_log("Route playback: reached B, heading back to A", log: OSLog.default, type: .info)
-                        } else if !backward && routeDirectionBackward {
-                            os_log("Route playback: reached A, heading to B", log: OSLog.default, type: .info)
+
+                        // مسار طريق (نقاط خط Apple Maps من المخطط) أو مستقيم A/B
+                        if let waypoints = LocationConfiguration.shared.routeWaypoints {
+                            var segmentEnds: [Double] = [] // المسافة التراكمية حتى نقطة k+1
+                            var total = 0.0
+                            for i in 0..<(waypoints.count - 1) {
+                                total += Self.haversineMeters(
+                                    waypoints[i].latitude, waypoints[i].longitude,
+                                    waypoints[i + 1].latitude, waypoints[i + 1].longitude)
+                                segmentEnds.append(total)
+                            }
+                            if total > 1 {
+                                var p = (routeElapsed * speedMps).truncatingRemainder(dividingBy: total * 2)
+                                let backward = p > total
+                                if backward { p = total * 2 - p }
+                                if backward && !routeDirectionBackward {
+                                    os_log("Route playback: polyline reached the end, heading back", log: OSLog.default, type: .info)
+                                } else if !backward && routeDirectionBackward {
+                                    os_log("Route playback: polyline reached the start, heading forward", log: OSLog.default, type: .info)
+                                }
+                                routeDirectionBackward = backward
+                                // القطعة الحالية
+                                var index = 0
+                                while index < segmentEnds.count - 1 && segmentEnds[index] < p { index += 1 }
+                                let previous = index == 0 ? 0.0 : segmentEnds[index - 1]
+                                let segmentLength = max(segmentEnds[index] - previous, 0.001)
+                                let fraction = min(max((p - previous) / segmentLength, 0), 1)
+                                let from = waypoints[index]
+                                let to = waypoints[index + 1]
+                                current = CLLocationCoordinate2D(
+                                    latitude: from.latitude + (to.latitude - from.latitude) * fraction,
+                                    longitude: from.longitude + (to.longitude - from.longitude) * fraction
+                                )
+                            } else {
+                                // polyline بطول صفري: نبقِ النقطة الأولى ثابتة
+                                current = waypoints[0]
+                            }
+                        } else {
+                            // مستقيم: ارتداد A→B→A بالمسافة المقطوعة
+                            let distance = Self.haversineMeters(route.lat1, route.lon1, route.lat2, route.lon2)
+                            guard distance > 1 else {
+                                os_log("Route playback: zero-length route — using walking loop instead", log: OSLog.default, type: .info)
+                                warnedNoRoute = true
+                                walkAngle += (1.4 * 5.0) / 50.0
+                                current = Self.offset(base, meters: (dx: cos(walkAngle) * 50.0, dy: sin(walkAngle) * 50.0))
+                                if spoofer.isRunning() {
+                                    _ = spoofer.setCoords(lat: current.latitude, lon: current.longitude, enabled: true)
+                                }
+                                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                                continue
+                            }
+                            let fullLegs = distance * 2
+                            var p = (routeElapsed * speedMps).truncatingRemainder(dividingBy: fullLegs)
+                            let backward = p > distance
+                            if backward { p = fullLegs - p }
+                            if backward && !routeDirectionBackward {
+                                os_log("Route playback: reached B, heading back to A", log: OSLog.default, type: .info)
+                            } else if !backward && routeDirectionBackward {
+                                os_log("Route playback: reached A, heading to B", log: OSLog.default, type: .info)
+                            }
+                            routeDirectionBackward = backward
+                            let fraction = p / distance
+                            current = CLLocationCoordinate2D(
+                                latitude: route.lat1 + (route.lat2 - route.lat1) * fraction,
+                                longitude: route.lon1 + (route.lon2 - route.lon1) * fraction
+                            )
                         }
-                        routeDirectionBackward = backward
-                        let fraction = p / distance
-                        current = CLLocationCoordinate2D( // lerp خطي بالإحداثيات — يكفي للمسارات القصيرة
-                            latitude: route.lat1 + (route.lat2 - route.lat1) * fraction,
-                            longitude: route.lon1 + (route.lon2 - route.lon1) * fraction
-                        )
                         if spoofer.isRunning() {
                             _ = spoofer.setCoords(lat: current.latitude, lon: current.longitude, enabled: true)
                         }
