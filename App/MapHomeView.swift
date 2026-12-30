@@ -157,6 +157,9 @@ struct MapHomeView: View {
     @State private var spoofedDisplayCoord: CLLocationCoordinate2D? = nil
     @State private var lastKnownUserCoord: CLLocationCoordinate2D? = nil
     @State private var realUserCoord: CLLocationCoordinate2D? = nil
+    @State private var liveCoord: CLLocationCoordinate2D? = nil
+    @State private var playbackTrail: [CLLocationCoordinate2D] = []
+    @State private var playbackPollTask: Task<Void, Never>? = nil
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -164,7 +167,14 @@ struct MapHomeView: View {
             // 全屏地图
             MapReader { proxy in
                 Map(position: $cameraPosition, selection: $mapSelection) {
-                    if let coord = selectedCoordinate {
+                    if let live = liveCoord {
+                        // أثناء تشغيل المسار: دبوس متحرك بأحدث إحداثيات فعّالة من النفق
+                        // + أثر متلاشٍ من آخر المواقع، بدل دبوس الهدف الثابت
+                        MapPolyline(coordinates: playbackTrail)
+                            .stroke(.accentColor.opacity(0.5), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                        Marker("Moving", systemImage: "car.fill", coordinate: live)
+                            .tint(.accentColor)
+                    } else if let coord = selectedCoordinate {
                         Marker("Target Location", coordinate: coord)
                             .tint(.red)
                     }
@@ -290,6 +300,8 @@ struct MapHomeView: View {
             loadRecentLocations()
             // الجدولة: مزامنة الإشعارات + فحص فوري للجداول المفعّلة
             SpoofScheduler.shared.applicationActive()
+            // الدبوس المتحرك: يقرأ /coords كل 10 ثوانٍ والشاشة ظاهرة فقط
+            startPlaybackMonitor()
             // iCloud sync: يدمج المفضلة من أجهزة أخرى ثم يحدّث القوائم عند أي دمج
             FavoritesCloudSync.shared.syncNow(onMerged: {
                 loadSavedLocations()
@@ -340,6 +352,9 @@ struct MapHomeView: View {
         .onDisappear {
             // إلغاء أي إعادة محاولة معلقة فور مغادرة الشاشة
             confirmRetryCancelled = true
+            // مراقبة الدبوس المتحرك تعمل فقط والشاشة ظاهرة
+            playbackPollTask?.cancel()
+            playbackPollTask = nil
         }
     }
     // MARK: - 子视图
@@ -1796,6 +1811,47 @@ struct MapHomeView: View {
         selectedLocationName = name
         selectedCoordinate = coordinate
         setAsLocation()
+    }
+
+    // MARK: - الدبوس المتحرك أثناء تشغيل المسار
+
+    /// مراقبة التشغيل الحي: أثناء نمط 3 (تشغيل مسار) يقرأ الإحداثيات الفعّالة من /coords
+    /// كل ~10 ثوانٍ (والشاشة ظاهرة فقط) ويبني أثرًا متلاشيًا من آخر 8 مواقع.
+    /// خارج التشغيل يُمسح الدبوس والأثر فورًا.
+    private func startPlaybackMonitor() {
+        playbackPollTask?.cancel()
+        playbackPollTask = Task {
+            while !Task.isCancelled {
+                let mode = UserDefaults(suiteName: "group.dev.duti.location-spoofer")?.integer(forKey: "movement_mode") ?? 0
+                if mode == 3, vpnConnected {
+                    await pollEffectiveCoordsOnce()
+                } else if liveCoord != nil {
+                    liveCoord = nil
+                    playbackTrail = []
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    private func pollEffectiveCoordsOnce() async {
+        let result: (lat: Double, lon: Double, enabled: Bool)? = await withCheckedContinuation { continuation in
+            queryGoCoordsViaTCP { continuation.resume(returning: $0) }
+        }
+        guard let r = result, r.enabled else { return }
+        let coord = CLLocationCoordinate2D(latitude: r.lat, longitude: r.lon)
+        if let last = playbackTrail.last,
+           abs(last.latitude - coord.latitude) < 1e-6,
+           abs(last.longitude - coord.longitude) < 1e-6 {
+            // بلا حركة فعلية: حدّث الدبوس فقط دون تكديس الأثر بنقطة واحدة
+            liveCoord = coord
+        } else {
+            playbackTrail.append(coord)
+            if playbackTrail.count > 8 {
+                playbackTrail.removeFirst(playbackTrail.count - 8)
+            }
+            liveCoord = coord
+        }
     }
 
     private func refreshVPNStatus() {
