@@ -32,6 +32,12 @@ class LocationConfiguration {
         static let longitude = "spoofed_longitude"
         static let proxyScope = "proxy_scope"
         static let upstreamProxy = "proxy_upstream"
+        static let movementMode = "movement_mode"
+        static let routeLat1 = "movement_route_lat1"
+        static let routeLon1 = "movement_route_lon1"
+        static let routeLat2 = "movement_route_lat2"
+        static let routeLon2 = "movement_route_lon2"
+        static let routeSpeedKmh = "movement_route_speed_kmh"
     }
 
     private init() {
@@ -85,6 +91,30 @@ class LocationConfiguration {
             userDefaults.set(newValue.trimmingCharacters(in: .whitespaces), forKey: Keys.upstreamProxy)
             userDefaults.synchronize()
         }
+    }
+
+    /// نمط الحركة (0=ثابت، 1=انجراف ناعم، 2=سرعة مشي، 3=تشغيل مسار) —
+    /// يقرأه محرك الحركة في النفق من App Group بجانب الإحداثيات.
+    var movementMode: Int {
+        get { userDefaults.integer(forKey: Keys.movementMode) }
+        set {
+            userDefaults.set(newValue, forKey: Keys.movementMode)
+            userDefaults.synchronize()
+        }
+    }
+
+    /// نقاط تشغيل المسار A→B وسرعته (كم/س) من App Group؛ nil = غير مضبوطة.
+    /// تكتبها الشاشة القادمة للمخطط؛ حتى حينها يرتد المسار إلى حلقة المشي.
+    var routePlayback: (lat1: Double, lon1: Double, lat2: Double, lon2: Double, speedKmh: Double)? {
+        let lat1 = userDefaults.double(forKey: Keys.routeLat1)
+        let lon1 = userDefaults.double(forKey: Keys.routeLon1)
+        let lat2 = userDefaults.double(forKey: Keys.routeLat2)
+        let lon2 = userDefaults.double(forKey: Keys.routeLon2)
+        guard userDefaults.object(forKey: Keys.routeLat1) != nil,
+              userDefaults.object(forKey: Keys.routeLon2) != nil,
+              lat1 != 0 || lon1 != 0, lat2 != 0 || lon2 != 0 else { return nil }
+        let speed = userDefaults.double(forKey: Keys.routeSpeedKmh)
+        return (lat1, lon1, lat2, lon2, speed > 0 ? speed : 60)
     }
 
     func synchronize() {

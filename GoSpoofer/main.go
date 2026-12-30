@@ -39,6 +39,10 @@ var spoofLat float64 = 0.0
 var spoofLon float64 = 0.0
 var spoofingEnabled bool = false
 
+// spoofMu يحمي الإحداثيات من الوصول المتزامن: setcoords (نبضات محرّك الحركة من النفق)
+// تُكتب بينما طلبات الموقع و/coords تقرأ من goroutines أخرى.
+var spoofMu sync.Mutex
+
 // 诊断日志环形缓冲:最近 maxLogEntries 条 logEvent 调用,带时间戳。
 // drainlogs 导出函数返回缓冲内容(C 串)给 Tunnel→App 诊断面板,clear 缓冲。
 const maxLogEntries = 200
@@ -113,9 +117,11 @@ func golocationspoofer_startproxy(certData *C.char, keyData *C.char, lat C.doubl
 		}
 	}()
 
+	spoofMu.Lock()
 	spoofLat = float64(lat)
 	spoofLon = float64(lon)
 	spoofingEnabled = enabled != 0
+	spoofMu.Unlock()
 
 	upstreamStr := ""
 	if upstream != nil {
@@ -158,8 +164,11 @@ func golocationspoofer_startproxy(certData *C.char, keyData *C.char, lat C.doubl
 		Addr: "127.0.0.1:8888",
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/coords" {
+				spoofMu.Lock()
+				lat, lon, enabled := spoofLat, spoofLon, spoofingEnabled
+				spoofMu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"lat":%.9f,"lon":%.9f,"enabled":%t}`, spoofLat, spoofLon, spoofingEnabled)
+				fmt.Fprintf(w, `{"lat":%.9f,"lon":%.9f,"enabled":%t}`, lat, lon, enabled)
 				return
 			}
 			proxy.ServeHTTP(w, r)
@@ -204,11 +213,27 @@ func golocationspoofer_stopproxy(h C.uintptr_t) C.int {
 
 //export golocationspoofer_getcoords
 func golocationspoofer_getcoords() (lat, lon C.double, enabled C.int) {
+	spoofMu.Lock()
+	latF, lonF, en := spoofLat, spoofLon, spoofingEnabled
+	spoofMu.Unlock()
 	var e C.int = 0
-	if spoofingEnabled {
+	if en {
 		e = 1
 	}
-	return C.double(spoofLat), C.double(spoofLon), e
+	return C.double(latF), C.double(lonF), e
+}
+
+// golocationspoofer_setcoords يحدّث الإحداثيات الفعّالة لدى Go بعد بدء البروكسي.
+// محرّك الحركة في النفق (Swift) ينادي به كل نبضة: انجراف/مشي/مسار —
+// وبذلك تعكس /coords وIPC getcoords الموقع المتحرك دون إعادة تشغيل النفق.
+//export golocationspoofer_setcoords
+func golocationspoofer_setcoords(lat C.double, lon C.double, enabled C.int) {
+	spoofMu.Lock()
+	spoofLat = float64(lat)
+	spoofLon = float64(lon)
+	spoofingEnabled = enabled != 0
+	spoofMu.Unlock()
+	logEvent(fmt.Sprintf("movement tick: effective coords=(%.6f, %.6f) enabled=%v", float64(lat), float64(lon), enabled != 0))
 }
 
 // setupUpstream 把出站流量指到上游 HTTP 代理(沙特),带 Basic 认证。
@@ -386,10 +411,13 @@ func handleLocationRequest(req *http.Request) (*http.Request, *http.Response) {
 	// 其他所有字段(HorizontalAccuracy/Altitude/未知 tag/NumCellResults/DeviceType 等)wire 字节级保留。
 	// 同时重写 CellTowerResponse(tag 22)里每个 CellTower 的 Location —— 4G/5G 下 locationd
 	// 用基站定位,Wi-Fi 改写覆盖不到(cell_tower_request tag 25 是请求侧,不动)。
-	lat := IntFromCoord(spoofLat)
-	lon := IntFromCoord(spoofLon)
+	spoofMu.Lock()
+	baseLat, baseLon := spoofLat, spoofLon
+	spoofMu.Unlock()
+	lat := IntFromCoord(baseLat)
+	lon := IntFromCoord(baseLon)
 	newPayload, modifiedFields, cellCount := rewriteAppleWLocCoords(arpc.Payload, lat, lon)
-	logEvent(fmt.Sprintf("raw wire rewrite done in=%d B out=%d B modified %d lat/lon fields, %d cell towers (spoof=(%.6f, %.6f))", len(arpc.Payload), len(newPayload), modifiedFields, cellCount, spoofLat, spoofLon))
+	logEvent(fmt.Sprintf("raw wire rewrite done in=%d B out=%d B modified %d lat/lon fields, %d cell towers (spoof=(%.6f, %.6f))", len(arpc.Payload), len(newPayload), modifiedFields, cellCount, baseLat, baseLon))
 
 	// 手工构造 ARPC 响应:magic 8B + 大端 2B 长度 + payload
 	initialBytes, _ := hex.DecodeString("0001000000010000")

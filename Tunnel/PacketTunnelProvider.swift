@@ -49,6 +49,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
 
         os_log("Go proxy started successfully", log: OSLog.default, type: .info)
+
+        // محرك الحركة: يقرأ movement_mode من App Group ويحدّث إحداثيات Go كل نبضة
+        // (انجراف/مشي/مسار). Frozen يعني أن المحرك لن يعمل إطلاقًا.
+        MovementSimulator.shared.start(spoofer: proxy)
+
         startTunnelWithProxy(completionHandler: completionHandler)
     }
 
@@ -132,6 +137,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         with reason: NEProviderStopReason, completionHandler: @escaping () -> Void
     ) {
         os_log("Tunnel stopping, reason: %ld", log: OSLog.default, type: .info, reason.rawValue)
+
+        MovementSimulator.shared.stop()
 
         if let proxy = goLocationSpoofer {
             if proxy.stopProxy() {

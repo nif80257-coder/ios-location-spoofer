@@ -15,6 +15,8 @@ struct SpoofSession: Identifiable, Codable, Equatable {
     var proxy: String = ""
     /// سبب النهاية بالإنجليزية: "Disabled by user" / "Failed: …" / "Superseded by new location"
     var endReason: String = ""
+    /// نمط الحركة أثناء الجلسة (0=ثابت، 1=انجراف، 2=مشي، 3=مسار)؛ nil = جلسة قديمة قبل هذا الحقل
+    var movementMode: Int? = nil
 
     var isOpen: Bool { end == nil }
 
@@ -55,7 +57,8 @@ final class SpoofSessionLog: ObservableObject {
             longitude: longitude,
             start: Date(),
             end: nil,
-            proxy: LocationConfiguration.shared.upstreamProxy
+            proxy: LocationConfiguration.shared.upstreamProxy,
+            movementMode: LocationConfiguration.shared.movementMode
         )
         all.insert(session, at: 0)
         if all.count > maxSessions {
@@ -63,7 +66,7 @@ final class SpoofSessionLog: ObservableObject {
         }
         Self.save(all)
         sessions = all
-        DiagLog.add("[history] session started: \(session.name) @ \(String(format: "%.5f", latitude)), \(String(format: "%.5f", longitude)) proxy=\(session.proxy.isEmpty ? "direct" : session.proxy)")
+        DiagLog.add("[history] session started: \(session.name) @ \(String(format: "%.5f", latitude)), \(String(format: "%.5f", longitude)) proxy=\(session.proxy.isEmpty ? "direct" : session.proxy) movement=\(session.movementMode ?? 0)")
     }
 
     /// إغلاق الجلسة المفتوحة بسبب معطى. idempotent: بلا جلسة مفتوحة لا يفعل شيئًا.
@@ -93,7 +96,8 @@ final class SpoofSessionLog: ObservableObject {
             longitude: longitude,
             start: Date(),
             end: nil,
-            proxy: LocationConfiguration.shared.upstreamProxy
+            proxy: LocationConfiguration.shared.upstreamProxy,
+            movementMode: LocationConfiguration.shared.movementMode
         )
         all.insert(session, at: 0)
         Self.save(all)

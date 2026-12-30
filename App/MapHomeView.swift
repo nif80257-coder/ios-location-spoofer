@@ -1216,7 +1216,17 @@ struct MapHomeView: View {
             if let r = result {
                 let dLat = abs(r.lat - expectedLat)
                 let dLon = abs(r.lon - expectedLon)
-                if dLat < 1e-5 && dLon < 1e-5 {
+                // سماح متكيّف: مع نمط حركة نشط تتحرك إحداثيات Go بين المحاولات،
+                // فمطابقة 1e-5 (≈1 م) تفشل دائمًا وتسبب إعادة تشغيل زائفة.
+                let movementMode = LocationConfiguration.shared.movementMode
+                let epsilon: Double
+                switch movementMode {
+                case 1:  epsilon = 6e-4   // انجراف ±30 م
+                case 2:  epsilon = 4e-4   // مشي ~1.4 م/ث
+                case 3:  epsilon = 0.02   // مسار: سرعة حتى 120 كم/س خلال نافذة التأكيد
+                default: epsilon = 1e-5
+                }
+                if dLat < epsilon && dLon < epsilon {
                     let elapsed = Date().timeIntervalSince(started)
                     DiagLog.add("[confirm] Attempt \(myAttempt) matched via \(source) Go=(\(String(format: "%.6f", r.lat)), \(String(format: "%.6f", r.lon))) enabled=\(r.enabled) (\(String(format: "%.2f", elapsed))s)")
                     completion(true, nil)

@@ -147,6 +147,14 @@ class GoLocationSpoofer {
         return (lat: Double(result.r0), lon: Double(result.r1), enabled: result.r2 != 0)
     }
 
+    /// تحديث الإحداثيات الفعّالة لدى Go بعد بدء البروكسي (نبضات محرك الحركة).
+    /// /coords وIPC getcoords تعكسان القيم الجديدة فورًا — بلا إعادة تشغيل نفق.
+    func setCoords(lat: Double, lon: Double, enabled: Bool) -> Bool {
+        guard proxyHandle != nil else { return false }
+        golocationspoofer_setcoords(lat, lon, enabled ? 1 : 0)
+        return true
+    }
+
     /// 拉取并清空 Go 端环形日志缓冲(handleLocationRequest 的逐次追踪)。
     /// 返回最近 maxLogEntries 条 logEvent 拼接的字符串;无日志/未启动返回 nil。
     func drainGoLogs() -> String? {

@@ -210,6 +210,25 @@ func TestRewriteLocationInjectsMetadata(t *testing.T) {
 	}
 }
 
+func TestSetCoordsUpdatesGlobals(t *testing.T) {
+	golocationspoofer_setcoords(24.7136, 46.6753, 1)
+
+	if spoofLat != 24.7136 || spoofLon != 46.6753 {
+		t.Fatalf("setcoords did not update coordinates: lat=%f lon=%f", spoofLat, spoofLon)
+	}
+	if !spoofingEnabled {
+		t.Fatalf("setcoords did not enable spoofing")
+	}
+
+	// التراجع إلى الإيقاف: المحرك قد يكتب enabled=0 عند التوقف
+	golocationspoofer_setcoords(0, 0, 0)
+	if spoofingEnabled {
+		t.Fatalf("setcoords(enabled=0) must disable spoofing")
+	}
+	spoofLat = 0.0
+	spoofLon = 0.0
+}
+
 func TestRewriteAppleWLocRewritesCellTowers(t *testing.T) {
 	lat := int64(123456)
 	lon := int64(-789012)

@@ -183,6 +183,9 @@ struct SessionDetailView: View {
                 row("Duration", formatDuration(session.duration))
                 row("Coordinates", String(format: "%.6f, %.6f", session.latitude, session.longitude))
                 row("Proxy", session.proxy.isEmpty ? "Direct (no upstream)" : session.proxy)
+                if let mode = session.movementMode {
+                    row("Movement mode", movementModeLabel(mode))
+                }
                 if !session.endReason.isEmpty {
                     row("End reason", session.endReason)
                 }
@@ -201,6 +204,15 @@ struct SessionDetailView: View {
                 .multilineTextAlignment(.trailing)
         }
         .font(.subheadline)
+    }
+
+    private func movementModeLabel(_ mode: Int) -> String {
+        switch mode {
+        case 1: return L10nTr("Gentle drift")
+        case 2: return L10nTr("Walking pace")
+        case 3: return L10nTr("Route playback")
+        default: return L10nTr("Frozen")
+        }
     }
 
     private func formatDuration(_ interval: TimeInterval) -> String {

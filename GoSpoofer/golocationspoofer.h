@@ -101,8 +101,18 @@ struct golocationspoofer_generateca_return {
 	char* r1; /* r1 */
 };
 extern struct golocationspoofer_generateca_return golocationspoofer_generateca(void);
-extern uintptr_t golocationspoofer_startproxy(char* certData, char* keyData, double lat, double lon, int enabled);
+extern uintptr_t golocationspoofer_startproxy(char* certData, char* keyData, double lat, double lon, int enabled, char* upstream);
 extern int golocationspoofer_stopproxy(uintptr_t h);
+
+/* Return type for golocationspoofer_getcoords */
+struct golocationspoofer_getcoords_return {
+	double r0; /* lat */
+	double r1; /* lon */
+	int r2;    /* enabled */
+};
+extern struct golocationspoofer_getcoords_return golocationspoofer_getcoords(void);
+extern char* golocationspoofer_drainlogs(void);
+extern void golocationspoofer_setcoords(double lat, double lon, int enabled);
 
 #ifdef __cplusplus
 }
