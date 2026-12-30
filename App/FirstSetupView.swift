@@ -119,7 +119,7 @@ struct FirstSetupView: View {
 
             Image(systemName: "location.fill.viewfinder")
                 .font(.system(size: 72))
-                .foregroundColor(.blue)
+                .foregroundColor(.accentColor)
 
             Text("Welcome to Location Spoofer")
                 .font(.largeTitle).fontWeight(.bold)
@@ -135,7 +135,7 @@ struct FirstSetupView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.blue)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
@@ -196,7 +196,7 @@ struct FirstSetupView: View {
 
     private func progressColor(at index: Int) -> Color {
         guard let current = currentStep.progressIndex else { return .gray.opacity(0.3) }
-        return index <= current ? .blue : .gray.opacity(0.3)
+        return index <= current ? .accentColor : .gray.opacity(0.3)
     }
 
     @ViewBuilder
@@ -209,7 +209,7 @@ struct FirstSetupView: View {
                     .multilineTextAlignment(.center)
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 48))
-                    .foregroundColor(.blue.opacity(0.6))
+                    .foregroundColor(.accentColor.opacity(0.6))
                     .padding(.top, 20)
             }
         case .cert:
@@ -227,8 +227,8 @@ struct FirstSetupView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(10)
-                            .background(Color.blue.opacity(0.12))
-                            .foregroundColor(.blue)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundColor(.accentColor)
                             .cornerRadius(10)
                     }
                 } else {
@@ -246,7 +246,7 @@ struct FirstSetupView: View {
                 Text("③ Tap Install in the upper right and enter your passcode")
                 Text("④ Return to this app after installation")
                     .font(.body)
-                    .foregroundColor(.blue)
+                    .foregroundColor(.accentColor)
                     .padding(.top, 8)
             }
         case .trust:
@@ -260,7 +260,7 @@ struct FirstSetupView: View {
                 Text("⑤ Tap Continue in the prompt")
                 Text("Return to this app when done")
                     .font(.body)
-                    .foregroundColor(.blue)
+                    .foregroundColor(.accentColor)
                     .padding(.top, 8)
             }
         default:
@@ -277,7 +277,7 @@ struct FirstSetupView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(isProcessing ? Color.gray : Color.blue)
+                    .background(isProcessing ? Color.gray : Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
@@ -288,7 +288,7 @@ struct FirstSetupView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.blue)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
@@ -298,7 +298,7 @@ struct FirstSetupView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.blue)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
@@ -308,7 +308,7 @@ struct FirstSetupView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.blue)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
@@ -336,7 +336,7 @@ struct FirstSetupView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.blue)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }

@@ -32,7 +32,7 @@ struct HelpCenterView: View {
             Label("Open the attendance app (آمـر or trasol) fresh and confirm it shows the spoofed place.", systemImage: "4.circle")
             Button(action: { showTour = true }) {
                 Label("Replay guided tour", systemImage: "play.circle")
-                    .foregroundColor(.blue)
+                    .foregroundColor(.accentColor)
             }
         }
     }

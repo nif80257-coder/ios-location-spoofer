@@ -24,7 +24,7 @@ struct VerificationSheetView: View {
         var color: Color {
             switch self {
             case .notRun: return .gray
-            case .running: return .blue
+            case .running: return .accentColor
             case .pass: return .green
             case .fail: return .red
             }
@@ -72,7 +72,7 @@ struct VerificationSheetView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(12)
-                            .background(Color.blue)
+                            .background(Color.accentColor)
                             .foregroundColor(.white)
                             .cornerRadius(12)
                     }

@@ -45,7 +45,7 @@ struct GuidedTourView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.blue)
+                    .background(Color.accentColor)
                     .foregroundColor(.white)
                     .cornerRadius(12)
             }
@@ -159,7 +159,7 @@ private struct TourPageView: View {
 
                 Image(systemName: page.icon)
                     .font(.system(size: 64))
-                    .foregroundColor(.blue)
+                    .foregroundColor(.accentColor)
                     .padding(.top, 12)
 
                 Text(page.title)
@@ -178,7 +178,7 @@ private struct TourPageView: View {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.footnote)
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(.accentColor)
                                     .padding(.top, 2)
                                 Text(bullet)
                                     .font(.subheadline)

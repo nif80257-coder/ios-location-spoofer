@@ -197,7 +197,7 @@ struct MapHomeView: View {
                                 }) {
                                     Image(systemName: "location.fill")
                                         .font(.title3)
-                                        .foregroundColor(.blue)
+                                        .foregroundColor(.accentColor)
                                         .padding(12)
                                         .background(.regularMaterial)
                                         .clipShape(Circle())
@@ -338,8 +338,8 @@ struct MapHomeView: View {
                     Image(systemName: interceptionRetesting ? "hourglass" : "arrow.clockwise")
                         .font(.body)
                         .frame(width: 34, height: 34)
-                        .background(Color.blue.opacity(0.12))
-                        .foregroundColor(.blue)
+                        .background(Color.accentColor.opacity(0.12))
+                        .foregroundColor(.accentColor)
                         .clipShape(Circle())
                 }
                 .disabled(interceptionRetesting)
@@ -347,8 +347,8 @@ struct MapHomeView: View {
                     Image(systemName: "gearshape")
                         .font(.body)
                         .frame(width: 34, height: 34)
-                        .background(Color.blue.opacity(0.12))
-                        .foregroundColor(.blue)
+                        .background(Color.accentColor.opacity(0.12))
+                        .foregroundColor(.accentColor)
                         .clipShape(Circle())
                 }
             }
@@ -382,8 +382,8 @@ struct MapHomeView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color.blue.opacity(0.10))
-                        .foregroundColor(.blue)
+                        .background(Color.accentColor.opacity(0.10))
+                        .foregroundColor(.accentColor)
                         .cornerRadius(10)
                     }
                 }
@@ -550,7 +550,7 @@ struct MapHomeView: View {
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                         .padding(14)
-                        .background(Color.blue)
+                        .background(Color.accentColor)
                         .foregroundColor(.white)
                         .cornerRadius(12)
                 }
@@ -577,7 +577,7 @@ struct MapHomeView: View {
         switch spoofingState {
         case .off:      return .gray
         case .pending:  return .yellow
-        case .on:       return .blue
+        case .on:       return .accentColor
         case .failed:   return .red
         }
     }
@@ -674,8 +674,8 @@ struct MapHomeView: View {
                             .fontWeight(.semibold)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(Color.blue.opacity(0.12))
-                            .foregroundColor(.blue)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundColor(.accentColor)
                             .cornerRadius(8)
                     }
                 }
@@ -706,7 +706,7 @@ struct MapHomeView: View {
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(isSpoofing ? Color.gray : Color.blue)
+                        .background(isSpoofing ? Color.gray : Color.accentColor)
                         .foregroundColor(.white)
                         .cornerRadius(12)
                 }
@@ -766,7 +766,7 @@ struct MapHomeView: View {
             .font(.headline)
             .frame(maxWidth: .infinity)
             .padding()
-            .background(Color.blue)
+            .background(Color.accentColor)
             .foregroundColor(.white)
             .cornerRadius(12)
         }

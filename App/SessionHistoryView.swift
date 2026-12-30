@@ -73,7 +73,7 @@ struct SessionHistoryView: View {
                     icon: "clock",
                     title: "This week",
                     value: formatDuration(log.totalSeconds(inLastDays: 7)),
-                    tint: .blue
+                    tint: .accentColor
                 )
                 Divider()
                 summaryTile(
@@ -121,7 +121,7 @@ struct SessionHistoryView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Circle()
-                    .fill(session.isOpen ? Color.blue : Color.gray)
+                    .fill(session.isOpen ? Color.accentColor : Color.gray)
                     .frame(width: 8, height: 8)
                 Text(session.name)
                     .font(.body)

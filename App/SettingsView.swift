@@ -48,7 +48,7 @@ struct SettingsView: View {
                     }
                     Button(action: { showTour = true }) {
                         Label("Replay guided tour", systemImage: "play.circle")
-                            .foregroundColor(.blue)
+                            .foregroundColor(.accentColor)
                     }
                 }
 
@@ -106,7 +106,7 @@ struct SettingsView: View {
                             Text(showCopiedToast ? "Copied" : "Copy Diagnostics (incl. flow logs)")
                             Spacer()
                         }
-                        .foregroundColor(showCopiedToast ? .green : .blue)
+                        .foregroundColor(showCopiedToast ? .green : .accentColor)
                     }
                     if let pdfURL {
                         ShareLink(item: pdfURL) {
@@ -124,7 +124,7 @@ struct SettingsView: View {
                                 Text("Export PDF")
                                 Spacer()
                             }
-                            .foregroundColor(.blue)
+                            .foregroundColor(.accentColor)
                         }
                     }
                 }
@@ -139,7 +139,7 @@ struct SettingsView: View {
                                 Text("Refresh")
                             }
                             .font(.caption)
-                            .foregroundColor(.blue)
+                            .foregroundColor(.accentColor)
                         }
                         .disabled(goProbeRefreshing)
                     },
@@ -209,7 +209,7 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
-                        .foregroundColor(.blue)
+                        .foregroundColor(.accentColor)
                     }
                     Text("Proxy pool: the active proxy sits in the list below. If it fails its health check twice in a row while spoofing is active, the next enabled proxy takes over automatically (reconnect the VPN to apply).")
                         .font(.caption2)
@@ -227,7 +227,7 @@ struct SettingsView: View {
                                         .lineLimit(1)
                                     Text(entry.value == LocationConfiguration.shared.upstreamProxy ? "Active" : (entry.enabled ? "Standby" : "Disabled"))
                                         .font(.caption2)
-                                        .foregroundColor(entry.value == LocationConfiguration.shared.upstreamProxy ? .blue : .secondary)
+                                        .foregroundColor(entry.value == LocationConfiguration.shared.upstreamProxy ? .accentColor : .secondary)
                                 }
                             }
                             Button(action: { pool.move(entry.value, up: true) }) {
@@ -256,7 +256,7 @@ struct SettingsView: View {
                             Text("Run Exposure Check")
                             Spacer()
                         }
-                        .foregroundColor(.blue)
+                        .foregroundColor(.accentColor)
                     }
                     Button(action: { SelfTest.run() }) {
                         HStack {
@@ -264,7 +264,7 @@ struct SettingsView: View {
                             Text("Run Self Test")
                             Spacer()
                         }
-                        .foregroundColor(.blue)
+                        .foregroundColor(.accentColor)
                     }
                     Button(action: { MitmTest.run() }) {
                         HStack {
@@ -272,7 +272,7 @@ struct SettingsView: View {
                             Text("Run MITM Test")
                             Spacer()
                         }
-                        .foregroundColor(.blue)
+                        .foregroundColor(.accentColor)
                     }
                 }
 
@@ -291,7 +291,7 @@ struct SettingsView: View {
                             Text("Fetch Go Proxy Logs (IPC)")
                             Spacer()
                         }
-                        .foregroundColor(.blue)
+                        .foregroundColor(.accentColor)
                     }
                     if diagLog.entries.isEmpty {
                         Text("No logs yet. Run \"Set as Location\" once and come back.")
@@ -611,7 +611,7 @@ struct SettingsView: View {
                             }
                             Spacer()
                         }
-                        .foregroundColor(.blue)
+                        .foregroundColor(.accentColor)
                     }
                     if !wizardInput.isEmpty {
                         if let normalized = wizardNormalized {
@@ -633,7 +633,7 @@ struct SettingsView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(12)
-                            .background(wizardNormalized != nil && !wizardTesting ? Color.blue : Color.gray)
+                            .background(wizardNormalized != nil && !wizardTesting ? Color.accentColor : Color.gray)
                             .foregroundColor(.white)
                             .cornerRadius(10)
                         }
