@@ -52,6 +52,9 @@ struct SettingsView: View {
                     }
                 }
 
+                // الجدولة: بدء/إيقاف تلقائي بوقت محدد على أساس ملفات التعريف
+                SpoofSchedulesSection()
+
                 // Geo-fence alert: فحص هادئ للموقع الحقيقي كل 10 دقائق بينما التزييف نشط
                 Section(header: Text("Alerts"),
                         footer: Text("While spoofing is active, quietly checks your real GPS every 10 minutes. If you move more than 50 km from the spoofed point, you get a local notification — at most one per hour. Off by default.")) {

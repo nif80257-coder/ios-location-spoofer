@@ -309,3 +309,25 @@
 "Minimal overhead from the tunnel and proxy — nothing to change." = "حِمل يذكر من النفق والبروكسي — لا شيء يلزم تغييره.";
 "Reduce it: set Movement mode to Frozen in the location sheet." = "لتقليله: اجعل نمط الحركة «ثابتًا» من شريط الموقع.";
 "Reduce it: set Movement mode to Frozen, and turn off the leaving-area alert and the proxy health checks while you stay put." = "لتقليله: اجعل نمط الحركة «ثابتًا»، وأطفئ تنبيه الخروج من المنطقة وفحوصات صحة البروكسي ما دمت ثابتًا.";
+
+/* Scheduled spoofing sessions */
+"Schedule" = "الجدولة";
+"Add schedule" = "إضافة جدول";
+"Edit schedule" = "تعديل الجدول";
+"Profile" = "الملف التعريفي";
+"Daily window" = "النافذة اليومية";
+"Start time" = "وقت البدء";
+"Stop time" = "وقت الإيقاف";
+"Stop time at or before start crosses midnight — the window runs overnight." = "إذا كان الإيقاف عند أو قبل البدء فعندها تعبر النافذة منتصف الليل — تمتد طوال الليل.";
+"Weekdays" = "أيام الأسبوع";
+"Local notifications carry the actions even after the app is killed — tap a notification to apply it." = "الإشعارات المحلية تحمل الإجراءات حتى بعد قتل التطبيق — انقر الإشعار لتطبيقه.";
+"Enabled" = "مفعّل";
+"No days" = "بلا أيام";
+"Missing profile" = "ملف تعريف مفقود";
+"Next start" = "البدء التالي";
+"Next stop" = "الإيقاف التالي";
+"No enabled schedules. Each row auto-starts its profile at the start time and stops spoofing at the stop time." = "لا جداول مفعّلة. يبدأ كل صف ملفه تلقائيًا في وقت البدء ويوقف التزييف في وقت الإيقاف.";
+"Scheduled spoofing starting" = "بدء تزييف مجدول";
+"Scheduled spoofing ending" = "إيقاف تزييف مجدول";
+"Starting '%@' — tap to open the app and apply it." = "بدء «%@» — انقر لفتح التطبيق وتطبيقه.";
+"Stopping '%@' — tap to open the app and disable spoofing." = "إيقاف «%@» — انقر لفتح التطبيق وتعطيل التزييف.";

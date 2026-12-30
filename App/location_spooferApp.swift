@@ -9,6 +9,11 @@ import SwiftUI
 
 @main
 struct location_spooferApp: App {
+    init() {
+        // مفوّض إشعارات النظام: نقر إشعار جدولة بعد قتل التطبيق ينفّذ الإجراء عند الفتح
+        SpoofNotificationCenterDelegate.install()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

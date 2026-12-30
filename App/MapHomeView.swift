@@ -156,6 +156,7 @@ struct MapHomeView: View {
     @State private var spoofedDisplayCoord: CLLocationCoordinate2D? = nil
     @State private var lastKnownUserCoord: CLLocationCoordinate2D? = nil
     @State private var realUserCoord: CLLocationCoordinate2D? = nil
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -256,6 +257,16 @@ struct MapHomeView: View {
         .fullScreenCover(isPresented: $showGuidedTour) {
             GuidedTourView()
         }
+        .onReceive(NotificationCenter.default.publisher(for: SpoofScheduler.fireNotification)) { note in
+            handleScheduledCommand(note)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                SpoofScheduler.shared.applicationActive()
+            } else {
+                SpoofScheduler.shared.applicationInactive()
+            }
+        }
         .sheet(isPresented: $showProfilesEditor) {
             SpoofProfilesEditorView(
                 profiles: $spoofProfiles,
@@ -267,6 +278,8 @@ struct MapHomeView: View {
             refreshVPNStatus()
             loadSavedLocations()
             loadRecentLocations()
+            // الجدولة: مزامنة الإشعارات + فحص فوري للجداول المفعّلة
+            SpoofScheduler.shared.applicationActive()
             // iCloud sync: يدمج المفضلة من أجهزة أخرى ثم يحدّث القوائم عند أي دمج
             FavoritesCloudSync.shared.syncNow(onMerged: {
                 loadSavedLocations()
@@ -1715,6 +1728,42 @@ struct MapHomeView: View {
         }
         DiagLog.add("[reconnect] tunnel dropped after network change — reconnecting with last coordinates")
         restartVPNWithRetry(expectedLat: coord.latitude, expectedLon: coord.longitude)
+    }
+
+    /// أمر المجدول: بدء/إيقاف جلسة مجدولة من ملف تعريف. نبضة تأتي من SpoofScheduler
+    /// (فحص دوري أو نقر إشعار بعد قتل التطبيق). "بدء والجلسة نشطة بالفعل" يتجاهل.
+    private func handleScheduledCommand(_ note: Notification) {
+        guard let action = note.userInfo?["action"] as? String,
+              let scheduleID = note.userInfo?["scheduleID"] as? UUID else { return }
+        guard let schedule = SpoofScheduleStore.load().first(where: { $0.id == scheduleID }),
+              schedule.enabled,
+              let profile = SpoofScheduleStore.profile(for: schedule) else {
+            DiagLog.add("[schedule] command ignored: schedule or its profile is missing")
+            return
+        }
+        switch action {
+        case "start":
+            guard case .off = spoofingState else {
+                DiagLog.add("[schedule] start skipped (spoofing already running)")
+                return
+            }
+            DiagLog.add("[schedule] applying profile \(profile.name) for scheduled session")
+            LocationConfiguration.shared.upstreamProxy = profile.proxy
+            LocationConfiguration.shared.proxyScope = profile.scope
+            LocationConfiguration.shared.movementMode = profile.movementMode
+            selectedLocationName = profile.locationName
+            selectedCoordinate = CLLocationCoordinate2D(latitude: profile.latitude, longitude: profile.longitude)
+            setAsLocation()
+        case "stop":
+            guard case .on = spoofingState else {
+                DiagLog.add("[schedule] stop skipped (spoofing not active)")
+                return
+            }
+            DiagLog.add("[schedule] scheduled window closed — disabling spoofing")
+            disableSpoofing()
+        default:
+            DiagLog.add("[schedule] unknown command: \(action)")
+        }
     }
 
     private func refreshVPNStatus() {
