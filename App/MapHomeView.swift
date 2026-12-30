@@ -555,6 +555,11 @@ struct MapHomeView: View {
                         .cornerRadius(12)
                 }
             }
+
+            // تذييل بطاقة الحالة: تقدير تأثير البطارية أثناء نشاط التزييف فقط
+            if case .on = spoofingState {
+                BatteryImpactFooter()
+            }
         }
         .padding(.horizontal, 16)
     }

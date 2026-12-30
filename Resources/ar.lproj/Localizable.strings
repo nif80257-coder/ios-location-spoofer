@@ -301,3 +301,11 @@
 "Yes — that is the design goal. The spoofed coordinates are yours to choose, and the Saudi proxy keeps the traffic appearing to originate in Saudi Arabia. Your physical location only affects how stable the connection is." = "نعم — هذا هو الغرض من التصميم. الإحداثيات المزيّفة تختارها أنت، والبروكسي السعودي يجعل الحركة تبدو قادمة من السعودية. موقعك الجغرافي يؤثر فقط في استقرار الاتصال.";
 "Will my real location change?" = "هل يتغير موقعي الحقيقي؟";
 "No. While spoofing is active only Apple location traffic is modified, and stopping spoofing returns your real location (restart Location Services once if the system needs a nudge). The optional leaving-area alert warns you when your real position drifts far from the spoofed point." = "لا. أثناء نشاط التزييف تُعدَّل حركة موقع Apple وحدها، وإيقاف التزييف يعيد موقعك الحقيقي (أعد تشغيل خدمات الموقع مرة إن احتاج النظام ذلك). وتنبيه الخروج من المنطقة اختياريًا ينبّهك عندما يبتعد موقعك الحقيقي كثيرًا عن النقطة المزيّفة.";
+
+/* Battery impact indicator */
+"Battery impact: Low" = "تأثير البطارية: منخفض";
+"Battery impact: Medium" = "تأثير البطارية: متوسط";
+"Battery impact: High" = "تأثير البطارية: مرتفع";
+"Minimal overhead from the tunnel and proxy — nothing to change." = "حِمل يذكر من النفق والبروكسي — لا شيء يلزم تغييره.";
+"Reduce it: set Movement mode to Frozen in the location sheet." = "لتقليله: اجعل نمط الحركة «ثابتًا» من شريط الموقع.";
+"Reduce it: set Movement mode to Frozen, and turn off the leaving-area alert and the proxy health checks while you stay put." = "لتقليله: اجعل نمط الحركة «ثابتًا»، وأطفئ تنبيه الخروج من المنطقة وفحوصات صحة البروكسي ما دمت ثابتًا.";
