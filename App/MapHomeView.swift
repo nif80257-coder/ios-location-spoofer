@@ -114,7 +114,7 @@ private let saudiCityPresets: [CityPreset] = [
 ]
 
 struct MapHomeView: View {
-    @State private var mapSelection: MapSelection<MKMapItem>?
+    @State private var mapSelection: MapSelection<SavedLocation>?
     @State private var cameraPosition: MapCameraPosition = .region(
         MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: 39.9042, longitude: 116.4074),
@@ -165,6 +165,13 @@ struct MapHomeView: View {
                     if let coord = selectedCoordinate {
                         Marker("Target Location", coordinate: coord)
                             .tint(.red)
+                    }
+                    // المفضلة كلها دفعة واحدة: دبوس نجمة لكل مفضلة، قابل للنقر عبر الوسم
+                    ForEach(savedLocations) { favorite in
+                        Marker(favorite.name, systemImage: "star.fill",
+                               coordinate: CLLocationCoordinate2D(latitude: favorite.latitude, longitude: favorite.longitude))
+                            .tint(.yellow)
+                            .tag(favorite)
                     }
                     UserAnnotation()
                 }
@@ -399,6 +406,40 @@ struct MapHomeView: View {
         )
     }
 
+    // شريط المفضلة السريع: رقاقات قابلة للتمرير الأفقي تحت شريط البحث.
+    // النقر يطيّر الكاميرا إلى المفضلة ويفتح شريط الموقع بالتفضيل محمّلًا.
+    private var favoritesCarousel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(savedLocations) { favorite in
+                    Button(action: { selectFavorite(favorite) }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                            Text(favorite.name)
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.yellow.opacity(0.15))
+                        .foregroundColor(.primary)
+                        .cornerRadius(10)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func selectFavorite(_ favorite: SavedLocation) {
+        applySelectedLocation(
+            name: favorite.name,
+            coordinate: CLLocationCoordinate2D(latitude: favorite.latitude, longitude: favorite.longitude)
+        )
+    }
+
     // Spoof profiles: شريط رقائق للتبديل السريع (بلمسة واحدة) + زر فتح شاشة الإدارة
     private var profilesRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -470,6 +511,9 @@ struct MapHomeView: View {
             cityPresetsRow
             profilesRow
             searchBar
+            if !savedLocations.isEmpty {
+                favoritesCarousel
+            }
             if !searchCompleter.results.isEmpty && !searchText.isEmpty {
                 suggestionsList
             }
@@ -893,12 +937,13 @@ struct MapHomeView: View {
         }
     }
 
-    private func handleMapSelection(_ selection: MapSelection<MKMapItem>?) {
+    private func handleMapSelection(_ selection: MapSelection<SavedLocation>?) {
         guard let selection else { return }
 
-        // 自定义 Marker 走 .value;POI 走 .feature
-        if let mapItem = selection.value {
-            applyMapItem(mapItem)
+        // المفضلة الموسومة: Marker مخصص → .value
+        if let favorite = selection.value {
+            mapSelection = nil  // يسمح بإعادة النقر على الدبوس نفسه
+            selectFavorite(favorite)
             return
         }
         guard let feature = selection.feature else { return }
