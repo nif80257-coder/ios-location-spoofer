@@ -370,3 +370,10 @@
 "Distance covered" = "المسافة المقطوعة";
 "Segment" = "القطعة";
 "Moving" = "متحرك";
+
+/* Saved routes */
+"Save route" = "حفظ المسار";
+"Route name" = "اسم المسار";
+"Rename" = "إعادة تسمية";
+"Rename route" = "إعادة تسمية المسار";
+"The current points, speed and road path are stored under this name." = "تُحفظ النقطتان والسرعة ومسار الطريق الحالي تحت هذا الاسم.";

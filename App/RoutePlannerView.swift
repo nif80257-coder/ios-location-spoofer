@@ -23,7 +23,11 @@ struct RoutePlannerView: View {
     @State private var routeFetching = false
     @State private var errorMessage: String? = nil
     @State private var favorites: [SavedLocation] = []
+    @State private var savedRoutes: [SavedRoute] = SavedRouteStore.load()
     @State private var cameraPosition: MapCameraPosition = .automatic
+    @State private var showSaveRouteAlert = false
+    @State private var routeNameText = ""
+    @State private var renamingRoute: SavedRoute? = nil
 
     enum PointSlot { case a, b }
     enum RouteBehavior: String, CaseIterable, Identifiable {
@@ -38,6 +42,7 @@ struct RoutePlannerView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    savedRoutesRow
                     plannerMap
                     formSection
                     if isPlaying {
@@ -55,12 +60,124 @@ struct RoutePlannerView: View {
             }
         }
         .onAppear(perform: restoreState)
+        .alert("Save route", isPresented: $showSaveRouteAlert) {
+            TextField("Route name", text: $routeNameText)
+            Button("Save") { commitSaveRoute() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("The current points, speed and road path are stored under this name.")
+        }
+        .alert("Rename route", isPresented: Binding(
+            get: { renamingRoute != nil },
+            set: { if !$0 { renamingRoute = nil } }
+        )) {
+            TextField("Route name", text: $routeNameText)
+            Button("Save") { commitRename() }
+            Button("Cancel", role: .cancel) { }
+        }
         .alert("Route error", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) { } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    // MARK: - المسارات المحفوظة
+
+    /// شريط المسارات المحفوظة أعلى الشاشة: نقر يستعيد النقاط والسرعة فورًا،
+    /// وضغط مطوّل يعيد التسمية أو يحذف. وشريط حفظ التكوين الحالي في آخر الصف.
+    private var savedRoutesRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(savedRoutes) { route in
+                    Button(action: { restoreRoute(route) }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                                .font(.caption2)
+                            Text(route.name)
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.12))
+                        .foregroundColor(.accentColor)
+                        .cornerRadius(10)
+                    }
+                    .contextMenu {
+                        Button(action: {
+                            renamingRoute = route
+                            routeNameText = route.name
+                        }) {
+                            Label("Rename", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            SavedRouteStore.remove(route)
+                            savedRoutes = SavedRouteStore.load()
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+                Button(action: {
+                    guard pointA != nil, pointB != nil else { return }
+                    routeNameText = ""
+                    showSaveRouteAlert = true
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.caption2)
+                        Text("Save route")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.yellow.opacity(0.15))
+                    .foregroundColor(.primary)
+                    .cornerRadius(10)
+                }
+                .disabled(pointA == nil || pointB == nil)
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func commitSaveRoute() {
+        let name = routeNameText.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, let a = pointA, let b = pointB else { return }
+        let route = SavedRoute(
+            name: name,
+            latA: a.latitude,
+            lonA: a.longitude,
+            latB: b.latitude,
+            lonB: b.longitude,
+            speedKmh: speedKmh,
+            waypoints: waypoints.map { [$0.latitude, $0.longitude] }
+        )
+        SavedRouteStore.add(route)
+        savedRoutes = SavedRouteStore.load()
+    }
+
+    private func commitRename() {
+        let name = routeNameText.trimmingCharacters(in: .whitespaces)
+        guard let route = renamingRoute, !name.isEmpty else { return }
+        SavedRouteStore.rename(route, to: name)
+        savedRoutes = SavedRouteStore.load()
+    }
+
+    /// استعادة مسار محفوظ: النقاط والسرعة وسلوك الحركة ونقاط الطريق — جاهز للبدء.
+    private func restoreRoute(_ route: SavedRoute) {
+        pointA = CLLocationCoordinate2D(latitude: route.latA, longitude: route.lonA)
+        pointB = CLLocationCoordinate2D(latitude: route.latB, longitude: route.lonB)
+        speedKmh = route.speedKmh
+        waypoints = route.waypoints.compactMap { pair in
+            pair.count == 2 ? CLLocationCoordinate2D(latitude: pair[0], longitude: pair[1]) : nil
+        }
+        behavior = waypoints.count >= 2 ? .appleMaps : .straight
+        refreshCamera()
     }
 
     // MARK: - الخريطة العلوية (≈40% من الشاشة)
@@ -365,6 +482,7 @@ struct RoutePlannerView: View {
            let decoded = try? JSONDecoder().decode([SavedLocation].self, from: data) {
             favorites = decoded
         }
+        savedRoutes = SavedRouteStore.load()
         let mode = sharedDefaults?.integer(forKey: "movement_mode") ?? 0
         if mode == 3,
            let lat1 = sharedDefaults?.object(forKey: "movement_route_lat1") as? Double,
