@@ -1770,15 +1770,15 @@ struct MapHomeView: View {
         restartVPNWithRetry(expectedLat: coord.latitude, expectedLon: coord.longitude)
     }
 
-    /// أمر المجدول: بدء/إيقاف جلسة مجدولة من ملف تعريف. نبضة تأتي من SpoofScheduler
-    /// (فحص دوري أو نقر إشعار بعد قتل التطبيق). "بدء والجلسة نشطة بالفعل" يتجاهل.
+    /// أمر المجدول: بدء/إيقاف جلسة مجدولة من ملف تعريف أو مسار محفوظ. نبضة تأتي من
+    /// SpoofScheduler (فحص دوري أو نقر إشعار بعد قتل التطبيق).
+    /// "بدء والجلسة نشطة بالفعل" يتجاهل.
     private func handleScheduledCommand(_ note: Notification) {
         guard let action = note.userInfo?["action"] as? String,
               let scheduleID = note.userInfo?["scheduleID"] as? UUID else { return }
         guard let schedule = SpoofScheduleStore.load().first(where: { $0.id == scheduleID }),
-              schedule.enabled,
-              let profile = SpoofScheduleStore.profile(for: schedule) else {
-            DiagLog.add("[schedule] command ignored: schedule or its profile is missing")
+              schedule.enabled else {
+            DiagLog.add("[schedule] command ignored: schedule missing or disabled")
             return
         }
         switch action {
@@ -1787,23 +1787,65 @@ struct MapHomeView: View {
                 DiagLog.add("[schedule] start skipped (spoofing already running)")
                 return
             }
-            DiagLog.add("[schedule] applying profile \(profile.name) for scheduled session")
-            LocationConfiguration.shared.upstreamProxy = profile.proxy
-            LocationConfiguration.shared.proxyScope = profile.scope
-            LocationConfiguration.shared.movementMode = profile.movementMode
-            selectedLocationName = profile.locationName
-            selectedCoordinate = CLLocationCoordinate2D(latitude: profile.latitude, longitude: profile.longitude)
-            setAsLocation()
+            switch schedule.effectiveKind {
+            case .route:
+                startScheduledRoute(schedule)
+            case .profile:
+                guard let profile = SpoofScheduleStore.profile(for: schedule) else {
+                    DiagLog.add("[schedule] start skipped: profile missing")
+                    return
+                }
+                DiagLog.add("[schedule] applying profile \(profile.name) for scheduled session")
+                LocationConfiguration.shared.upstreamProxy = profile.proxy
+                LocationConfiguration.shared.proxyScope = profile.scope
+                LocationConfiguration.shared.movementMode = profile.movementMode
+                selectedLocationName = profile.locationName
+                selectedCoordinate = CLLocationCoordinate2D(latitude: profile.latitude, longitude: profile.longitude)
+                setAsLocation()
+            }
         case "stop":
             guard case .on = spoofingState else {
                 DiagLog.add("[schedule] stop skipped (spoofing not active)")
                 return
             }
             DiagLog.add("[schedule] scheduled window closed — disabling spoofing")
+            if schedule.effectiveKind == .route {
+                // نمط 0 يوقف نبضات محرك مسار النفق فورًا قبل إيقاف الجلسة
+                UserDefaults(suiteName: "group.dev.duti.location-spoofer")?.set(0, forKey: "movement_mode")
+                UserDefaults(suiteName: "group.dev.duti.location-spoofer")?.synchronize()
+                UserDefaults.standard.removeObject(forKey: "routePlaybackStartedAt")
+            }
             disableSpoofing()
         default:
             DiagLog.add("[schedule] unknown command: \(action)")
         }
+    }
+
+    /// بدء جلسة مسار مجدول: يكتب تكوين تشغيل المسار إلى App Group ثم يبدأ التزييف عند نقطة A.
+    private func startScheduledRoute(_ schedule: SpoofSchedule) {
+        guard let route = SpoofScheduleStore.route(for: schedule) else {
+            DiagLog.add("[schedule] start skipped: saved route missing")
+            return
+        }
+        DiagLog.add("[schedule] starting route playback \(route.name) for scheduled session")
+        let shared = UserDefaults(suiteName: "group.dev.duti.location-spoofer")
+        shared?.set(route.latA, forKey: "movement_route_lat1")
+        shared?.set(route.lonA, forKey: "movement_route_lon1")
+        shared?.set(route.latB, forKey: "movement_route_lat2")
+        shared?.set(route.lonB, forKey: "movement_route_lon2")
+        shared?.set(route.speedKmh, forKey: "movement_route_speed_kmh")
+        let waypointsString = route.waypoints
+            .filter { $0.count == 2 }
+            .map { String(format: "%.6f,%.6f", $0[0], $0[1]) }
+            .joined(separator: ";")
+        shared?.set(waypointsString, forKey: "movement_route_waypoints")
+        shared?.set(3, forKey: "movement_mode")
+        shared?.synchronize()
+        UserDefaults.standard.set(Date(), forKey: "routePlaybackStartedAt")
+
+        selectedLocationName = L10nTr("Route") + ": " + route.name
+        selectedCoordinate = CLLocationCoordinate2D(latitude: route.latA, longitude: route.lonA)
+        setAsLocation()
     }
 
     /// بدء جلسة تزييف من مخطط المسار: نفس مسار ورقة الموقع (تحميل النقطة ثم setAsLocation).

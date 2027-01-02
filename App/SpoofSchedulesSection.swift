@@ -64,10 +64,10 @@ struct SpoofSchedulesSection: View {
 
     private func scheduleRow(_ schedule: SpoofSchedule) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "clock.badge.play")
+            Image(systemName: schedule.effectiveKind == .route ? "map" : "clock.badge.play")
                 .foregroundColor(schedule.enabled ? .accentColor : .secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(SpoofScheduleStore.profile(for: schedule)?.name ?? L10nTr("Missing profile"))
+                Text(rowTitle(schedule))
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 Text(SpoofSchedule.timeText(schedule.startMinutes) + " → " + SpoofSchedule.timeText(schedule.stopMinutes)
@@ -88,6 +88,16 @@ struct SpoofSchedulesSection: View {
         .opacity(schedule.enabled ? 1 : 0.5)
     }
 
+    /// عنوان الصف: اسم الملف التعريفي أو «المسار: اسم» بحسب نوع الهدف.
+    private func rowTitle(_ schedule: SpoofSchedule) -> String {
+        switch schedule.effectiveKind {
+        case .route:
+            return L10nTr("Route") + ": " + (SpoofScheduleStore.route(for: schedule)?.name ?? L10nTr("Missing route"))
+        case .profile:
+            return SpoofScheduleStore.profile(for: schedule)?.name ?? L10nTr("Missing profile")
+        }
+    }
+
     /// أيام الأسبوع المختصرة بترتيب تقويم الجهاز (1=الأحد).
     private func weekdayText(_ weekdays: Set<Int>) -> String {
         let symbols = Calendar.current.veryShortWeekdaySymbols // 0=الأحد → weekday 1
@@ -106,6 +116,9 @@ struct SpoofScheduleEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var profiles: [SpoofProfile] = SpoofProfileStore.load()
     @State private var selectedProfileID: UUID = SpoofProfileStore.load().first?.id ?? UUID()
+    @State private var routes: [SavedRoute] = SavedRouteStore.load()
+    @State private var selectedRouteID: UUID = SavedRouteStore.load().first?.id ?? UUID()
+    @State private var targetKind: ScheduleKind = .profile
     @State private var startMinutes: Int = 8 * 60
     @State private var stopMinutes: Int = 17 * 60
     @State private var weekdays: Set<Int> = Set(2...6) // الإثنين-الجمعة
@@ -114,10 +127,28 @@ struct SpoofScheduleEditView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("Profile") {
-                    Picker("Profile", selection: $selectedProfileID) {
-                        ForEach(profiles) { profile in
-                            Text(profile.name).tag(profile.id)
+                Section("Target") {
+                    Picker("Target", selection: $targetKind) {
+                        Text("Profile").tag(ScheduleKind.profile)
+                        Text("Route").tag(ScheduleKind.route)
+                    }
+                    .pickerStyle(.segmented)
+                    if targetKind == .profile {
+                        Picker("Profile", selection: $selectedProfileID) {
+                            ForEach(profiles) { profile in
+                                Text(profile.name).tag(profile.id)
+                            }
+                        }
+                    } else {
+                        Picker("Route", selection: $selectedRouteID) {
+                            ForEach(routes) { route in
+                                Text(route.name).tag(route.id)
+                            }
+                        }
+                        if routes.isEmpty {
+                            Text("No saved routes yet — save one in the route planner first.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
                     }
                 }
@@ -159,13 +190,15 @@ struct SpoofScheduleEditView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Save") { save() }
-                        .disabled(profiles.isEmpty)
+                        .disabled(profiles.isEmpty || (targetKind == .route && routes.isEmpty))
                 }
             }
         }
         .onAppear {
             if let existing {
+                targetKind = existing.effectiveKind
                 selectedProfileID = existing.profileID
+                selectedRouteID = existing.routeID ?? SavedRouteStore.load().first?.id ?? UUID()
                 startMinutes = existing.startMinutes
                 stopMinutes = existing.stopMinutes
                 weekdays = existing.weekdays
@@ -221,6 +254,8 @@ struct SpoofScheduleEditView: View {
             enabled: enabled
         )
         schedule.profileID = selectedProfileID
+        schedule.kind = targetKind
+        schedule.routeID = targetKind == .route ? selectedRouteID : nil
         schedule.startMinutes = startMinutes
         schedule.stopMinutes = stopMinutes
         schedule.weekdays = weekdays

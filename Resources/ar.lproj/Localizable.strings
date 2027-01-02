@@ -377,3 +377,9 @@
 "Rename" = "إعادة تسمية";
 "Rename route" = "إعادة تسمية المسار";
 "The current points, speed and road path are stored under this name." = "تُحفظ النقطتان والسرعة ومسار الطريق الحالي تحت هذا الاسم.";
+
+/* Scheduled route playback */
+"Target" = "الهدف";
+"Route" = "المسار";
+"Missing route" = "مسار مفقود";
+"No saved routes yet — save one in the route planner first." = "لا مسارات محفوظة بعد — احفظ مسارًا في مخطط المسار أولًا.";

@@ -3,7 +3,13 @@ import SwiftUI
 import UserNotifications
 import os.log
 
-/// جدول تزييف مجدول: ملف تعريف + وقت بدء/إيقاف يومي + أيام الأسبوع المفعّلة.
+/// نوع هدف الجدول: ملف تعريف (بدء نقطة ثابتة/حركة) أو مسار محفوظ (تشغيل مسار كامل).
+enum ScheduleKind: String, Codable {
+    case profile
+    case route
+}
+
+/// جدول تزييف مجدول: ملف تعريف أو مسار محفوظ + وقت بدء/إيقاف يومي + أيام الأسبوع المفعّلة.
 /// startMinutes/stopMinutes = دقائق من منتصف الليل (0-1439)؛ stop ≤ start يعني أن
 /// النافذة تعبر منتصف الليل (مثال: 22:00 → 06:00).
 struct SpoofSchedule: Codable, Identifiable, Equatable {
@@ -14,6 +20,10 @@ struct SpoofSchedule: Codable, Identifiable, Equatable {
     /// أيام الأسبوع المفعّلة بترميز Calendar (1=الأحد … 7=السبت)
     var weekdays: Set<Int>
     var enabled: Bool = true
+    /// نوع الهدف (nil = بيانات قديمة: ملف تعريف)
+    var kind: ScheduleKind? = nil
+    /// المسار المحفوظ الهدف (يُستخدم حين kind == .route)
+    var routeID: UUID? = nil
 
     init(profileID: UUID, startMinutes: Int, stopMinutes: Int, weekdays: Set<Int>, enabled: Bool = true) {
         self.id = UUID()
@@ -23,6 +33,8 @@ struct SpoofSchedule: Codable, Identifiable, Equatable {
         self.weekdays = weekdays
         self.enabled = enabled
     }
+
+    var effectiveKind: ScheduleKind { kind ?? .profile }
 }
 
 /// تخزين الجداول: قائمة دائمة في UserDefaults (App-side only).
@@ -72,6 +84,12 @@ enum SpoofScheduleStore {
     /// الملف التعريفي المرتبط بجدول (nil = حُذف الملف — لا بدء حتى يعيد المستخدم الربط).
     static func profile(for schedule: SpoofSchedule) -> SpoofProfile? {
         SpoofProfileStore.load().first { $0.id == schedule.profileID }
+    }
+
+    /// المسار المحفوظ المرتبط بجدول من نوع مسار (nil = حُذف المسار).
+    static func route(for schedule: SpoofSchedule) -> SavedRoute? {
+        guard schedule.effectiveKind == .route, let routeID = schedule.routeID else { return nil }
+        return SavedRouteStore.load().first { $0.id == routeID }
     }
 }
 
@@ -218,14 +236,20 @@ final class SpoofScheduler: ObservableObject {
         components.hour = minutes / 60
         components.minute = minutes % 60
         components.weekday = weekday
-        let profileName = SpoofScheduleStore.profile(for: schedule)?.name ?? "Profile"
+        let targetName: String
+        switch schedule.effectiveKind {
+        case .route:
+            targetName = SpoofScheduleStore.route(for: schedule)?.name ?? "Route"
+        case .profile:
+            targetName = SpoofScheduleStore.profile(for: schedule)?.name ?? "Profile"
+        }
         let titleKey = kind == "start" ? "Scheduled spoofing starting" : "Scheduled spoofing ending"
         let bodyKey = kind == "start"
             ? "Starting '%@' — tap to open the app and apply it."
             : "Stopping '%@' — tap to open the app and disable spoofing."
         let content = UNMutableNotificationContent()
         content.title = L10nTr(titleKey)
-        content.body = String(format: L10nTr(bodyKey), profileName)
+        content.body = String(format: L10nTr(bodyKey), targetName)
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
         let request = UNNotificationRequest(
             identifier: "spoof-schedule-\(schedule.id.uuidString)-\(kind)-w\(weekday)",
@@ -286,8 +310,14 @@ final class SpoofNotificationCenterDelegate: NSObject, UNUserNotificationCenterD
 
 extension SpoofSchedule {
     var debugSummary: String {
-        let profile = SpoofProfileStore.load().first { $0.id == profileID }?.name ?? "missing"
-        return "profile=\(profile) \(Self.timeText(startMinutes))→\(Self.timeText(stopMinutes)) weekdays=\(weekdays.sorted()) enabled=\(enabled)"
+        let target: String
+        switch effectiveKind {
+        case .route:
+            target = "route=\(SpoofScheduleStore.route(for: self)?.name ?? "missing")"
+        case .profile:
+            target = "profile=\(SpoofProfileStore.load().first { $0.id == profileID }?.name ?? "missing")"
+        }
+        return "\(target) \(Self.timeText(startMinutes))→\(Self.timeText(stopMinutes)) weekdays=\(weekdays.sorted()) enabled=\(enabled)"
     }
 
     /// نص الوقت من دقائق منتصف الليل (تنسيق النظام).
